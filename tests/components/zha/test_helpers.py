@@ -323,6 +323,39 @@ async def test_create_zha_config_remove_unused(
     create_zha_config(hass, ha_zha_data)
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(10.5, 10.5), (6553, 6553), (6553.5, 6553), (6553.6, 6553)],
+)
+@pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_create_zha_config_default_light_transition_clamped(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    stored: float,
+    expected: float,
+) -> None:
+    """Test the default light transition stays within the ZCL transition time."""
+    config_entry.add_to_hass(hass)
+
+    options = config_entry.options.copy()
+    options["custom_configuration"]["zha_options"]["default_light_transition"] = stored
+    hass.config_entries.async_update_entry(config_entry, options=options)
+
+    status = await async_setup_component(
+        hass,
+        zha_const.DOMAIN,
+        {zha_const.DOMAIN: {zha_const.CONF_ENABLE_QUIRKS: False}},
+    )
+    assert status is True
+    await hass.async_block_till_done()
+
+    zha_data = create_zha_config(hass, get_zha_data(hass))
+    transition = zha_data.config.light_options.default_light_transition
+    assert transition == expected
+    # Sent in tenths of a second as a uint16, where 0xFFFF is a special value
+    assert int(10 * transition) < 0xFFFF
+
+
 async def test_debug_mode_log_filter(
     hass: HomeAssistant, setup_zha: Callable[..., Coroutine[None]]
 ) -> None:

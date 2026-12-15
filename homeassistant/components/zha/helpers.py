@@ -1784,8 +1784,11 @@ def async_add_entities(
 
 CONF_ZHA_OPTIONS_SCHEMA = probatio.Schema(
     {
+        # The transition is sent in tenths of a second as a uint16, where 0xFFFF
+        # means "use the device's own transition time". Clamped like the light
+        # platform's transition so that stored values above it keep loading.
         probatio.Optional(CONF_DEFAULT_LIGHT_TRANSITION, default=0): probatio.All(
-            probatio.Coerce(float), probatio.Range(min=0, max=2**16 / 10)
+            probatio.Coerce(float), probatio.Clamp(min=0, max=6553)
         ),
         probatio.Required(
             CONF_ENABLE_ENHANCED_LIGHT_TRANSITION, default=False
