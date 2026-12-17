@@ -626,7 +626,12 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         with process_uploaded_file(self.hass, uploaded_file_id) as file_path:
             contents = file_path.read_text()
 
-        return zigpy.backups.NetworkBackup.from_dict(json.loads(contents))
+        try:
+            return zigpy.backups.NetworkBackup.from_dict(json.loads(contents))
+        except (AssertionError, AttributeError, KeyError, TypeError) as exc:
+            # Valid JSON with missing or mistyped fields fails inside zigpy's parser,
+            # a NWK address or PAN ID of the wrong length with an AssertionError
+            raise ValueError(f"Invalid network backup: {exc!r}") from exc
 
     async def async_step_upload_manual_backup(
         self, user_input: dict[str, Any] | None = None
