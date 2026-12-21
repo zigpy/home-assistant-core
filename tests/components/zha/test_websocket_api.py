@@ -1481,6 +1481,68 @@ async def test_websocket_change_channel(new_channel: int | str, zha_client) -> N
     change_channel_mock.assert_has_calls([call(ANY, new_channel)])
 
 
+async def test_websocket_update_topology(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket
+) -> None:
+    """Test the topology update returns a result once the scan is done."""
+    topology = get_zha_gateway(hass).application_controller.topology
+    scan_started = asyncio.Event()
+    finish_scan = asyncio.Event()
+
+    async def scan(devices: Any = None) -> None:
+        scan_started.set()
+        await finish_scan.wait()
+
+    with patch.object(topology, "_scan", side_effect=scan):
+        await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+        await scan_started.wait()
+
+        # No result while the scan runs
+        with pytest.raises(TimeoutError):
+            await zha_client.receive_json(timeout=0.1)
+
+        finish_scan.set()
+        msg = await zha_client.receive_json()
+
+    assert msg["id"] == 6
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
+async def test_websocket_update_topology_overlapping(
+    hass: HomeAssistant, zha_client: MockHAClientWebSocket
+) -> None:
+    """Test a refresh whose scan a newer refresh cancels still gets a result."""
+    topology = get_zha_gateway(hass).application_controller.topology
+    scan_started = asyncio.Event()
+    finish_scan = asyncio.Event()
+
+    async def scan(devices: Any = None) -> None:
+        scan_started.set()
+        await finish_scan.wait()
+
+    with patch.object(topology, "_scan", side_effect=scan):
+        await zha_client.send_json({ID: 6, TYPE: f"{DOMAIN}/topology/update"})
+        await scan_started.wait()
+        scan_started.clear()
+
+        # The second refresh cancels the first scan
+        await zha_client.send_json({ID: 7, TYPE: f"{DOMAIN}/topology/update"})
+        await scan_started.wait()
+
+        msg = await zha_client.receive_json()
+        assert msg["id"] == 6
+        assert msg["type"] == TYPE_RESULT
+        assert msg["success"]
+
+        finish_scan.set()
+        msg = await zha_client.receive_json()
+
+    assert msg["id"] == 7
+    assert msg["type"] == TYPE_RESULT
+    assert msg["success"]
+
+
 @pytest.mark.parametrize(
     "operation",
     [("bind", zdo_types.ZDOCmd.Bind_req), ("unbind", zdo_types.ZDOCmd.Unbind_req)],

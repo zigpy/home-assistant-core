@@ -545,7 +545,14 @@ async def websocket_update_topology(
 ) -> None:
     """Update the ZHA network topology."""
     zha_gateway = get_zha_gateway(hass)
-    hass.async_create_task(zha_gateway.application_controller.topology.scan())
+    try:
+        await zha_gateway.application_controller.topology.scan()
+    except asyncio.CancelledError:
+        # Raise if this request itself was cancelled. Otherwise a newer refresh
+        # cancelled this scan to start its own, and this one still gets a result
+        if (task := asyncio.current_task()) is not None and task.cancelling():
+            raise
+    connection.send_result(msg[ID])
 
 
 @websocket_api.require_admin
