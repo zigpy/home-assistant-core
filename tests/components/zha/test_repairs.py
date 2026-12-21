@@ -12,6 +12,9 @@ from zigpy.application import ControllerApplication
 import zigpy.backups
 from zigpy.exceptions import NetworkSettingsInconsistent
 
+from homeassistant.components.homeassistant_connect_zbt2.const import (  # pylint: disable=home-assistant-component-root-import
+    DOMAIN as CONNECT_ZBT2_DOMAIN,
+)
 from homeassistant.components.homeassistant_hardware.util import ApplicationType
 from homeassistant.components.homeassistant_sky_connect.const import (  # pylint: disable=home-assistant-component-root-import
     DOMAIN as SKYCONNECT_DOMAIN,
@@ -42,6 +45,7 @@ CONNECT_ZBT1_DEVICE = (
     "/dev/serial/by-id/usb-Nabu_Casa_Home_Assistant_Connect_ZBT-1"
     "_3c0ed67c628beb11b1cd64a0f320645d-if00-port0"
 )
+CONNECT_ZBT2_DEVICE = "/dev/serial/by-id/usb-Nabu_Casa_ZBT-2_80B54EEFAE18-if01-port0"
 
 
 async def test_detect_radio_hardware(hass: HomeAssistant) -> None:
@@ -101,6 +105,48 @@ async def test_detect_radio_hardware(hass: HomeAssistant) -> None:
         assert (
             _detect_radio_hardware(hass, SKYCONNECT_DEVICE) == HardwareType.SKYCONNECT
         )
+
+
+async def test_wrong_firmware_on_connect_zbt2_uses_nabucasa_text(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test that a Connect ZBT-2 gets the Nabu Casa hardware instructions."""
+    MockConfigEntry(
+        data={
+            "device": CONNECT_ZBT2_DEVICE,
+            "vid": "303A",
+            "pid": "4001",
+            "serial_number": "80B54EEFAE18",
+            "manufacturer": "Nabu Casa",
+            "product": "ZBT-2",
+            "firmware": "spinel",
+        },
+        version=1,
+        minor_version=2,
+        domain=CONNECT_ZBT2_DOMAIN,
+        options={},
+        title="Home Assistant Connect ZBT-2",
+    ).add_to_hass(hass)
+
+    assert (
+        _detect_radio_hardware(hass, CONNECT_ZBT2_DEVICE) is HardwareType.CONNECT_ZBT2
+    )
+    assert (
+        _detect_radio_hardware(hass, CONNECT_ZBT2_DEVICE + "_foo") is HardwareType.OTHER
+    )
+
+    with patch(
+        "homeassistant.components.zha.repairs.wrong_silabs_firmware.probe_silabs_firmware_type",
+        return_value=ApplicationType.SPINEL,
+    ):
+        assert await warn_on_wrong_silabs_firmware(hass, device=CONNECT_ZBT2_DEVICE)
+
+    issue = issue_registry.async_get_issue(
+        domain=DOMAIN,
+        issue_id=ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+    )
+    assert issue is not None
+    assert issue.translation_key == "wrong_silabs_firmware_installed_nabucasa"
 
 
 def test_detect_radio_hardware_failure(hass: HomeAssistant) -> None:
