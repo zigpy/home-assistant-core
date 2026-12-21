@@ -1085,7 +1085,15 @@ async def websocket_update_zha_configuration(
     """Update the ZHA configuration."""
     config_entry: ConfigEntry = get_config_entry(hass)
     options = config_entry.options
-    data_to_save = {**options, CUSTOM_CONFIGURATION: msg["data"]}
+    # Keep the sections the request leaves out: zha/configuration doesn't list
+    # the alarm options while no IAS ACE device is joined, so the frontend
+    # sends them back only when such a device is
+    custom_configuration = {
+        section: dict(section_data)
+        for section, section_data in options.get(CUSTOM_CONFIGURATION, {}).items()
+    }
+    custom_configuration.update(msg["data"])
+    data_to_save = {**options, CUSTOM_CONFIGURATION: custom_configuration}
 
     for section, schema in ZHA_CONFIG_SCHEMAS.items():
         for entry in schema.schema:

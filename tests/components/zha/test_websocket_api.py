@@ -60,7 +60,13 @@ from homeassistant.components.zha.const import (
     ATTR_INSTALL_CODE,
     ATTR_QR_CODE,
     ATTR_SOURCE_IEEE,
+    CONF_ALARM_ARM_REQUIRES_CODE,
+    CONF_ALARM_MASTER_CODE,
+    CONF_DEFAULT_LIGHT_TRANSITION,
+    CUSTOM_CONFIGURATION,
     EZSP_OVERWRITE_EUI64,
+    ZHA_ALARM_OPTIONS,
+    ZHA_OPTIONS,
     ZHAService,
 )
 from homeassistant.components.zha.helpers import (
@@ -410,6 +416,53 @@ async def test_update_zha_config(
     msg = await zha_client.receive_json()
     test_configuration = msg["result"]
     assert test_configuration == configuration
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def test_update_zha_config_keeps_unlisted_alarm_options(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    zha_client,
+    app_controller: ControllerApplication,
+) -> None:
+    """Test saving the options keeps the alarm options when no keypad is joined."""
+    alarm_options = {
+        CONF_ALARM_MASTER_CODE: "4321",
+        CONF_ALARM_ARM_REQUIRES_CODE: True,
+    }
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={
+            **config_entry.options,
+            CUSTOM_CONFIGURATION: {
+                **config_entry.options[CUSTOM_CONFIGURATION],
+                ZHA_ALARM_OPTIONS: alarm_options,
+            },
+        },
+    )
+
+    # Without an IAS ACE device, the alarm section isn't listed
+    await zha_client.send_json({ID: 5, TYPE: "zha/configuration"})
+    msg = await zha_client.receive_json()
+    configuration = msg["result"]
+    assert ZHA_ALARM_OPTIONS not in configuration["data"]
+
+    configuration["data"]["zha_options"]["default_light_transition"] = 10
+
+    with patch(
+        "bellows.zigbee.application.ControllerApplication.new",
+        return_value=app_controller,
+    ):
+        await zha_client.send_json(
+            {ID: 6, TYPE: "zha/configuration/update", "data": configuration["data"]}
+        )
+        msg = await zha_client.receive_json()
+        assert msg["success"]
+
+    custom_configuration = config_entry.options[CUSTOM_CONFIGURATION]
+    assert custom_configuration[ZHA_OPTIONS][CONF_DEFAULT_LIGHT_TRANSITION] == 10
+    assert custom_configuration[ZHA_ALARM_OPTIONS] == alarm_options
 
     await hass.config_entries.async_unload(config_entry.entry_id)
 
