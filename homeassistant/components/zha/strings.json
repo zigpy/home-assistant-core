@@ -2411,6 +2411,9 @@
     }
   },
   "exceptions": {
+    "attribute_write_rejected": {
+      "message": "The device rejected writing attribute {attribute}: {status}."
+    },
     "device_not_found": {
       "message": "Device {ieee} was not found."
     },

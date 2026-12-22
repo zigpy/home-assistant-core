@@ -10,6 +10,7 @@ from zigpy.device import GreenPowerDevice as ZigpyGreenPowerDevice, ZigbeeDevice
 import zigpy.exceptions
 from zigpy.profiles import zha
 from zigpy.typing import UNDEFINED as ZIGPY_UNDEFINED
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters import general, security
 from zigpy.zgp.types import ApplicationID, SrcID
 
@@ -316,6 +317,89 @@ async def test_cluster_service_radio_failure(
         )
 
     assert str(err.value) == message
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        foundation.Status.READ_ONLY,
+        foundation.Status.INVALID_VALUE,
+        foundation.Status.UNSUPPORTED_ATTRIBUTE,
+    ],
+)
+async def test_set_attribute_rejected_by_device_raises(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    status: foundation.Status,
+) -> None:
+    """Test that a write the device rejects fails the action."""
+    await setup_zha()
+    zha_device = _add_switch_device(hass, zigpy_device_mock)
+    cluster = zha_device.async_get_cluster(1, general.OnOff.cluster_id)
+    attribute = general.OnOff.AttributeDefs.start_up_on_off.id
+    record = foundation.WriteAttributesStatusRecord(status, attribute)
+
+    with (
+        patch.object(
+            cluster, "write_attributes_raw", AsyncMock(return_value=[[record]])
+        ) as write,
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            ZHAService.SET_ZIGBEE_CLUSTER_ATTRIBUTE,
+            {
+                "ieee": IEEE_SWITCH_DEVICE,
+                "endpoint_id": 1,
+                "cluster_id": general.OnOff.cluster_id,
+                "attribute": attribute,
+                "value": 1,
+            },
+            blocking=True,
+        )
+
+    assert len(write.await_args_list) == 1
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "attribute_write_rejected"
+    assert err.value.translation_placeholders == {
+        "attribute": str(attribute),
+        "status": status.name,
+    }
+
+
+async def test_set_attribute_default_response(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> None:
+    """Test the Default Response a quirk with a write of its own may return."""
+    await setup_zha()
+    zha_device = _add_switch_device(hass, zigpy_device_mock)
+    data = {"ieee": IEEE_SWITCH_DEVICE, **SET_ATTRIBUTE_DATA}
+    command_id = foundation.GeneralCommand.Write_Attributes_Structured
+
+    with patch.object(zha_device, "write_zigbee_attribute", AsyncMock()) as write:
+        write.return_value = foundation.DefaultResponse(
+            command_id=command_id, status=foundation.Status.SUCCESS
+        )
+        await hass.services.async_call(
+            DOMAIN, ZHAService.SET_ZIGBEE_CLUSTER_ATTRIBUTE, data, blocking=True
+        )
+
+        write.return_value = foundation.DefaultResponse(
+            command_id=command_id, status=foundation.Status.UNSUP_GENERAL_COMMAND
+        )
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                DOMAIN, ZHAService.SET_ZIGBEE_CLUSTER_ATTRIBUTE, data, blocking=True
+            )
+
+    assert err.value.translation_key == "attribute_write_rejected"
+    assert err.value.translation_placeholders == {
+        "attribute": "0",
+        "status": "UNSUP_GENERAL_COMMAND",
+    }
 
 
 @pytest.mark.parametrize(

@@ -32,11 +32,12 @@ from zigpy.typing import (
     UNDEFINED as ZIGPY_UNDEFINED,
     UndefinedType as ZigpyUndefinedType,
 )
+from zigpy.zcl.foundation import DefaultResponse, Status
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.const import ATTR_COMMAND, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import (
     async_register_admin_service,
@@ -330,6 +331,24 @@ async def _set_zigbee_cluster_attributes(service: ServiceCall) -> None:
         RESPONSE,
         response,
     )
+
+    # A write the device rejects doesn't raise, its status is in the response. A
+    # quirk with a write of its own may return the device's Default Response.
+    if isinstance(response, DefaultResponse):
+        statuses = [response.status]
+    else:
+        statuses = [record.status for records in response for record in records]
+
+    for status in statuses:
+        if status != Status.SUCCESS:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="attribute_write_rejected",
+                translation_placeholders={
+                    "attribute": str(attribute),
+                    "status": status.name,
+                },
+            )
 
 
 async def _issue_zigbee_cluster_command(service: ServiceCall) -> None:
