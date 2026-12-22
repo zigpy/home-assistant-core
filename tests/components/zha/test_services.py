@@ -5,21 +5,25 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, _Call, call, patch
 
 import pytest
+from zha.quirks import SIREN_BASIC
 from zha.zigbee.device import BaseDevice
 from zigpy.device import GreenPowerDevice as ZigpyGreenPowerDevice, ZigbeeDevice
 import zigpy.exceptions
 from zigpy.profiles import zha
 from zigpy.typing import UNDEFINED as ZIGPY_UNDEFINED
+from zigpy.zcl import foundation
 from zigpy.zcl.clusters import general, security
 from zigpy.zgp.types import ApplicationID, SrcID
 
+from homeassistant.components.siren import DOMAIN as SIREN_DOMAIN
 from homeassistant.components.zha.const import DOMAIN, ZHAService
-from homeassistant.components.zha.helpers import get_zha_gateway
-from homeassistant.const import Platform
+from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.const import SERVICE_TURN_ON, STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 
+from .common import find_entity_id
 from .conftest import (
     FIXTURE_GRP_ID,
     SIG_EP_INPUT,
@@ -446,6 +450,108 @@ async def test_warning_device_service_radio_failure(
         )
 
     assert str(err.value) == "Failed to send request: Failed to deliver packet"
+
+
+@pytest.mark.parametrize(
+    ("basic", "data", "warning", "state"),
+    [
+        pytest.param(
+            False,
+            {"mode": 0, "strobe": 0},
+            security.WarningType(
+                mode=security.WarningMode.Stop,
+                strobe=security.Strobe.No_strobe,
+                level=security.SirenLevel.High_level_sound,
+            ),
+            STATE_OFF,
+            id="stop",
+        ),
+        pytest.param(
+            False,
+            {"mode": 0, "strobe": 1},
+            security.WarningType(
+                mode=security.WarningMode.Stop,
+                strobe=security.Strobe.Strobe,
+                level=security.SirenLevel.High_level_sound,
+            ),
+            STATE_ON,
+            id="strobe_only",
+        ),
+        pytest.param(
+            True,
+            {"mode": 0, "strobe": 0},
+            security.WarningType(
+                mode=security.WarningMode.Stop,
+                strobe=security.Strobe.No_strobe,
+                level=security.SirenLevel.High_level_sound,
+            ),
+            STATE_OFF,
+            id="basic_stop",
+        ),
+        pytest.param(
+            True,
+            {"mode": 0},
+            security.WarningType(
+                mode=security.WarningMode.Stop,
+                strobe=security.Strobe.No_strobe,
+                level=security.SirenLevel.High_level_sound,
+            ),
+            STATE_OFF,
+            id="basic_stop_default_strobe",
+        ),
+    ],
+)
+async def test_warning_device_warn_stop(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    basic: bool,
+    data: dict,
+    warning: security.WarningType,
+    state: str,
+) -> None:
+    """Test that the warn action with mode "Stop" does not sound the siren."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id, security.IasWd.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.IAS_WARNING_DEVICE,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        },
+        ieee=IEEE_SWITCH_DEVICE,
+    )
+    if basic:
+        zigpy_device.quirk_id = {SIREN_BASIC}
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    device_proxy = get_zha_gateway_proxy(hass).get_device_proxy(zigpy_device.ieee)
+    entity_id = find_entity_id(Platform.SIREN, device_proxy, hass)
+
+    with patch(
+        "zigpy.zcl.Cluster.request", return_value=[0x00, foundation.Status.SUCCESS]
+    ) as request:
+        # The siren is sounding when the action asks for a stop
+        await hass.services.async_call(
+            SIREN_DOMAIN, SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
+        )
+        assert hass.states.get(entity_id).state == STATE_ON
+        request.reset_mock()
+
+        await hass.services.async_call(
+            DOMAIN,
+            ZHAService.WARNING_DEVICE_WARN,
+            {"ieee": IEEE_SWITCH_DEVICE, **data},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    assert [call.kwargs["warning"] for call in request.mock_calls] == [warning]
+    assert hass.states.get(entity_id).state == state
 
 
 async def test_group_command_unknown_group_raises(

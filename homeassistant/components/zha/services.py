@@ -19,6 +19,7 @@ from zha.application.const import (
 from zha.application.gateway import Gateway
 from zha.application.platforms.siren import (
     BaseSiren,
+    SirenEntityFeature,
     SirenLevel,
     SquawkMode,
     Strobe,
@@ -444,6 +445,16 @@ async def _warning_device_warn(service: ServiceCall) -> None:
     intensity: int = service.data[ZHAServiceArgument.INTENSITY]
 
     siren = _get_warning_device(zha_gateway, ieee)
+
+    # Mode "Stop" with the strobe on flashes only the strobe, but a siren without
+    # tones ignores both fields and would sound its fixed warning instead
+    if mode == WarningMode.Stop and (
+        strobe == Strobe.No_strobe
+        or SirenEntityFeature.TONES not in siren.supported_features
+    ):
+        async with convert_zha_error_to_ha_error():
+            await siren.async_turn_off()
+        return
 
     async with convert_zha_error_to_ha_error():
         await siren.async_turn_on(
