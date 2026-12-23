@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
@@ -10,11 +11,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from zha.application.const import RadioType
 from zigpy.backups import BackupManager
 import zigpy.config
-from zigpy.config import CONF_DEVICE_PATH
+from zigpy.config import CONF_DATABASE, CONF_DEVICE_PATH
+from zigpy.exceptions import FormationFailure
 import zigpy.types
 
 from homeassistant.components.zha import radio_manager
 from homeassistant.components.zha.const import DOMAIN
+from homeassistant.components.zha.helpers import get_zha_data
 from homeassistant.components.zha.radio_manager import ProbeResult, ZhaRadioManager
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -524,3 +527,53 @@ async def test_create_zigpy_app_connect_oserror(
     with pytest.raises(HomeAssistantError, match="Failed to connect to Zigbee adapter"):
         async with radio_manager.create_zigpy_app():
             pytest.fail("Should not be reached")
+
+
+@pytest.mark.parametrize(
+    ("connect_error", "form_error", "expectation", "database_kept"),
+    [
+        pytest.param(None, None, does_not_raise(), False, id="formed"),
+        pytest.param(
+            OSError("Port busy"),
+            None,
+            pytest.raises(HomeAssistantError, match="Port busy"),
+            True,
+            id="connect_failed",
+        ),
+        pytest.param(
+            None,
+            FormationFailure("Not formed"),
+            pytest.raises(FormationFailure, match="Not formed"),
+            True,
+            id="formation_failed",
+        ),
+    ],
+)
+async def test_form_network_database(
+    hass: HomeAssistant,
+    radio_manager: ZhaRadioManager,
+    mock_app: AsyncMock,
+    tmp_path: Path,
+    connect_error: Exception | None,
+    form_error: Exception | None,
+    expectation: AbstractContextManager[Any],
+    database_kept: bool,
+) -> None:
+    """Test the old database is only deleted once the new network is formed."""
+    database = tmp_path / "zigbee.db"
+    database.write_text("devices and backups")
+    get_zha_data(hass).yaml_config = {CONF_DATABASE: str(database)}
+
+    radio_manager.radio_type = RadioType.ezsp
+    radio_manager.device_settings = {CONF_DEVICE_PATH: "/dev/ttyZigbee"}
+    mock_app.connect.side_effect = connect_error
+    mock_app.form_network.side_effect = form_error
+
+    with expectation:
+        await radio_manager.async_form_network()
+
+    # The old devices are never loaded when forming
+    app_config = RadioType.ezsp.controller.new.mock_calls[0].args[0]
+    assert app_config[CONF_DATABASE] is None
+
+    assert database.exists() is database_kept

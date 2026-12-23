@@ -183,10 +183,13 @@ class ZhaRadioManager:
         self,
         *,
         connect: bool = True,
+        use_database: bool = True,
         device_resolver: Callable[[zigpy.device.BaseDevice], zigpy.device.BaseDevice]
         | None = None,
     ) -> AsyncGenerator[ControllerApplication]:
         """Connect to the radio with the current config and then clean up.
+
+        Without `use_database`, `zigbee.db` is neither read nor written.
 
         `device_resolver` is forwarded to zigpy so devices loaded from the
         database are quirk-resolved to get quirk-defined device triggers.
@@ -196,7 +199,7 @@ class ZhaRadioManager:
         config = get_zha_data(self.hass).yaml_config
         app_config = config.get(CONF_ZIGPY, {}).copy()
 
-        database_path: str | None = self.zigpy_database_path
+        database_path = self.zigpy_database_path if use_database else None
 
         # Don't create `zigbee.db` if it doesn't already exist
         try:
@@ -351,14 +354,14 @@ class ZhaRadioManager:
 
     async def async_form_network(self) -> None:
         """Form a brand-new network."""
+        async with self.create_zigpy_app(use_database=False) as app:
+            await app.form_network()
 
         # When forming a new network, we delete the ZHA database to prevent old devices
-        # from appearing in an unusable state
+        # from appearing in an unusable state. This is only done once the network is
+        # formed: the old devices and backups are still needed if forming fails.
         with suppress(OSError):
             await self.hass.async_add_executor_job(os.remove, self.zigpy_database_path)
-
-        async with self.create_zigpy_app() as app:
-            await app.form_network()
 
     async def async_reset_adapter(self) -> None:
         """Reset the current adapter."""
