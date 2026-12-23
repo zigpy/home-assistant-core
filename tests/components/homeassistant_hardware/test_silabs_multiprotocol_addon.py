@@ -20,7 +20,7 @@ from homeassistant.components.hassio import AddonError, AddonInfo, AddonState
 from homeassistant.components.homeassistant_hardware import silabs_multiprotocol_addon
 from homeassistant.components.homeassistant_hardware.util import FlasherType
 from homeassistant.components.zha import DOMAIN as ZHA_DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigFlow
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
@@ -1019,3 +1019,86 @@ async def test_multi_pan_addon_using_device(
         )
         is expected_result
     )
+
+
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["test"])
+@pytest.mark.parametrize(
+    "retry_state",
+    [
+        ConfigEntryState.NOT_LOADED,
+        # ZHA failed to set up after a restart of Home Assistant
+        ConfigEntryState.SETUP_ERROR,
+        ConfigEntryState.SETUP_RETRY,
+    ],
+)
+@pytest.mark.usefixtures("addon_not_installed", "options_flow_poll_addon_state")
+async def test_option_flow_retry_after_firmware_flash_failure_zha(
+    hass: HomeAssistant,
+    mock_firmware_client: tuple[AsyncMock, AsyncMock],
+    retry_state: ConfigEntryState,
+) -> None:
+    """Test retrying after a failed flash restores and restarts ZHA."""
+    _, mock_flash = mock_firmware_client
+    mock_flash.side_effect = [HomeAssistantError("Flash failed"), None]
+
+    config_entry = MockConfigEntry(data={}, domain=TEST_DOMAIN, title="Test HW")
+    config_entry.add_to_hass(hass)
+
+    zha_config_entry = MockConfigEntry(
+        data={
+            "device": {"path": "socket://core-silabs-multiprotocol:9999"},
+            "radio_type": "ezsp",
+        },
+        domain=ZHA_DOMAIN,
+        title="Test Multiprotocol",
+        version=5,
+        minor_version=2,
+    )
+    zha_config_entry.add_to_hass(hass)
+
+    stored_backup = Mock()
+
+    async def run_flow() -> FlowResult:
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        assert result["step_id"] == "uninstall_addon"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True},
+        )
+        while result["type"] is FlowResultType.SHOW_PROGRESS:
+            await hass.async_block_till_done()
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"]
+            )
+        return result
+
+    with (
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.async_load_network_settings",
+            side_effect=OSError,
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+            return_value=[stored_backup],
+        ),
+        patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.restore_backup",
+            autospec=True,
+        ) as mock_restore_backup,
+        patch("homeassistant.components.zha.radio_manager.RETRY_DELAY_S", 0),
+    ):
+        result = await run_flow()
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "fw_install_failed"
+        assert zha_config_entry.state is ConfigEntryState.NOT_LOADED
+        mock_restore_backup.assert_not_called()
+
+        zha_config_entry.mock_state(hass, retry_state)
+
+        result = await run_flow()
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    mock_restore_backup.assert_called_once()
+    assert mock_restore_backup.mock_calls[0].args[0].chosen_backup is stored_backup
+    assert zha_config_entry.data["device"]["path"] == "/dev/ttyTEST123"
+    assert zha_config_entry.state is ConfigEntryState.LOADED

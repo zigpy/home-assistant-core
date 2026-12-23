@@ -16,7 +16,11 @@ import zigpy.types
 from homeassistant.components.zha import radio_manager
 from homeassistant.components.zha.const import DOMAIN
 from homeassistant.components.zha.radio_manager import ProbeResult, ZhaRadioManager
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_IGNORE,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.usb import UsbServiceInfo
@@ -435,6 +439,66 @@ async def test_migrate_initiate_failure(
     assert migration_helper._radio_mgr.chosen_backup == max(
         stored_backups, key=lambda backup: backup.backup_time, default=None
     )
+
+
+@pytest.mark.parametrize(
+    ("entry_kwargs", "stored_backups"),
+    [
+        pytest.param({"state": ConfigEntryState.LOADED}, [MagicMock()], id="running"),
+        pytest.param({}, [], id="no_stored_backup"),
+        pytest.param(
+            {"disabled_by": ConfigEntryDisabler.USER}, [MagicMock()], id="disabled"
+        ),
+        pytest.param(
+            {
+                "source": SOURCE_IGNORE,
+                "data": {"device": {"path": "/dev/ttyTEST123"}},
+            },
+            [MagicMock()],
+            id="ignored",
+        ),
+    ],
+)
+async def test_migrate_already_on_new_port(
+    hass: HomeAssistant,
+    mock_create_zigpy_app: MagicMock,
+    entry_kwargs: dict[str, Any],
+    stored_backups: list[MagicMock],
+) -> None:
+    """Test ZHA already using the new port is not migrated without a need."""
+    config_entry = MockConfigEntry(
+        **{
+            "data": {"device": {"path": "/dev/ttyTEST123"}, "radio_type": "ezsp"},
+            "domain": DOMAIN,
+            "title": "Test",
+            **entry_kwargs,
+        }
+    )
+    config_entry.add_to_hass(hass)
+    state = config_entry.state
+    mock_create_zigpy_app.__aenter__.return_value.backups.backups = stored_backups
+
+    migration_helper = radio_manager.ZhaMultiPANMigrationHelper(hass, config_entry)
+    assert not await migration_helper.async_initiate_migration(
+        {
+            "new_discovery_info": {
+                "name": "Test Updated",
+                "port": {"path": "/dev/ttyTEST123"},
+                "radio_type": "ezsp",
+            },
+            "old_discovery_info": {
+                "hw": {
+                    "name": "Test",
+                    "port": {"path": "socket://core-silabs-multiprotocol:9999"},
+                    "radio_type": "ezsp",
+                }
+            },
+        }
+    )
+
+    assert config_entry.state is state
+    assert config_entry.data["device"] == {"path": "/dev/ttyTEST123"}
+    assert config_entry.title == "Test"
 
 
 @pytest.fixture(name="radio_manager")

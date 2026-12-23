@@ -413,49 +413,39 @@ class ZhaMultiPANMigrationHelper:
                 usb.get_serial_by_id, device
             )
 
-        if self._config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] != old_device_path:
+        device_path = self._config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+
+        # An earlier migration that did not finish, e.g. because installing the firmware
+        # failed, has already updated the config entry and unloaded ZHA
+        resuming = (
+            device_path == new_device_settings[CONF_DEVICE_PATH]
+            and self._config_entry.source != config_entries.SOURCE_IGNORE
+            and not self._config_entry.disabled_by
+            and self._config_entry.state is not config_entries.ConfigEntryState.LOADED
+        )
+
+        if device_path != old_device_path and not resuming:
             # ZHA is using another radio, do nothing
             return False
+
+        old_radio_mgr = ZhaRadioManager.from_config_entry(
+            self._hass, self._config_entry
+        )
+        backup: zigpy.backups.NetworkBackup | None = None
+
+        if resuming:
+            # The radio itself may hold outdated settings, so use the stored backup
+            await old_radio_mgr.async_read_backups_from_database()
+            if not old_radio_mgr.backups:
+                return False
+            backup = old_radio_mgr.backups[0]
 
         # OperationNotAllowed: ZHA is not running
         with suppress(config_entries.OperationNotAllowed):
             await self._hass.config_entries.async_unload(self._config_entry.entry_id)
 
-        # Temporarily connect to the old radio to read its settings
-        config_entry_data = self._config_entry.data
-        old_radio_mgr = ZhaRadioManager()
-        old_radio_mgr.hass = self._hass
-        old_radio_mgr.device_path = config_entry_data[CONF_DEVICE][CONF_DEVICE_PATH]
-        old_radio_mgr.device_settings = config_entry_data[CONF_DEVICE]
-        old_radio_mgr.radio_type = RadioType[config_entry_data[CONF_RADIO_TYPE]]
-
-        for retry in range(BACKUP_RETRIES):
-            try:
-                backup = await old_radio_mgr.async_load_network_settings(
-                    create_backup=True
-                )
-                break
-            except (OSError, HomeAssistantError) as err:
-                if retry >= BACKUP_RETRIES - 1:
-                    # The old radio is unreachable, e.g. because the
-                    # multiprotocol app is gone: use the last stored backup
-                    await old_radio_mgr.async_read_backups_from_database()
-                    if not old_radio_mgr.backups:
-                        raise
-                    _LOGGER.warning(
-                        "Failed to create backup %r, using the most recent backup",
-                        err,
-                    )
-                    backup = old_radio_mgr.backups[0]
-                    break
-
-                _LOGGER.debug(
-                    "Failed to create backup %r, retrying in %s seconds",
-                    err,
-                    RETRY_DELAY_S,
-                )
-
-            await asyncio.sleep(RETRY_DELAY_S)
+        if backup is None:
+            backup = await self._async_backup_old_radio(old_radio_mgr)
 
         # Then configure the radio manager for the new radio to use the new settings
         self._radio_mgr.chosen_backup = backup
@@ -475,6 +465,38 @@ class ZhaMultiPANMigrationHelper:
             title=name,
         )
         return True
+
+    async def _async_backup_old_radio(
+        self, old_radio_mgr: ZhaRadioManager
+    ) -> zigpy.backups.NetworkBackup | None:
+        """Temporarily connect to the old radio to read its settings."""
+        for retry in range(BACKUP_RETRIES):
+            try:
+                return await old_radio_mgr.async_load_network_settings(
+                    create_backup=True
+                )
+            except (OSError, HomeAssistantError) as err:
+                if retry >= BACKUP_RETRIES - 1:
+                    # The old radio is unreachable, e.g. because the
+                    # multiprotocol app is gone: use the last stored backup
+                    await old_radio_mgr.async_read_backups_from_database()
+                    if not old_radio_mgr.backups:
+                        raise
+                    _LOGGER.warning(
+                        "Failed to create backup %r, using the most recent backup",
+                        err,
+                    )
+                    return old_radio_mgr.backups[0]
+
+                _LOGGER.debug(
+                    "Failed to create backup %r, retrying in %s seconds",
+                    err,
+                    RETRY_DELAY_S,
+                )
+
+            await asyncio.sleep(RETRY_DELAY_S)
+
+        return None
 
     async def async_finish_migration(self) -> None:
         """Finish ZHA migration.
