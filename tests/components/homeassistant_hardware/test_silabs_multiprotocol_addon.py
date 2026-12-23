@@ -20,7 +20,7 @@ from homeassistant.components.hassio import AddonError, AddonInfo, AddonState
 from homeassistant.components.homeassistant_hardware import silabs_multiprotocol_addon
 from homeassistant.components.homeassistant_hardware.util import FlasherType
 from homeassistant.components.zha import DOMAIN as ZHA_DOMAIN
-from homeassistant.config_entries import ConfigEntry, ConfigFlow
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry, ConfigFlow
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
@@ -1019,3 +1019,36 @@ async def test_multi_pan_addon_using_device(
         )
         is expected_result
     )
+
+
+@pytest.mark.usefixtures(
+    "addon_not_installed", "options_flow_poll_addon_state", "mock_firmware_client"
+)
+async def test_option_flow_ignored_zha_discovery(hass: HomeAssistant) -> None:
+    """Test an ignored ZHA discovery is not migrated instead of the ZHA entry."""
+    config_entry = MockConfigEntry(data={}, domain=TEST_DOMAIN, title="Test HW")
+    config_entry.add_to_hass(hass)
+
+    MockConfigEntry(
+        data={}, domain=ZHA_DOMAIN, source=SOURCE_IGNORE, unique_id="ignored"
+    ).add_to_hass(hass)
+    zha_config_entry = MockConfigEntry(
+        data={
+            "device": {"path": "socket://core-silabs-multiprotocol:9999"},
+            "radio_type": "ezsp",
+        },
+        domain=ZHA_DOMAIN,
+        title="Test Multiprotocol",
+    )
+    zha_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {silabs_multiprotocol_addon.CONF_DISABLE_MULTI_PAN: True}
+    )
+    while result["type"] is FlowResultType.SHOW_PROGRESS:
+        await hass.async_block_till_done()
+        result = await hass.config_entries.options.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert zha_config_entry.data["device"]["path"] == "/dev/ttyTEST123"
