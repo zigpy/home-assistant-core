@@ -164,7 +164,8 @@ async def async_get_actions(
 
     try:
         zha_device = async_get_zha_device_proxy(hass, device_id).device
-    except KeyError, AttributeError:
+    except KeyError, AttributeError, ValueError:
+        # A `ValueError` is raised while ZHA is not loaded
         return []
     # Green Power devices have no clusters
     if not isinstance(zha_device, ZigbeeDevice):
@@ -202,6 +203,8 @@ async def _execute_siren_service(
         zha_device = async_get_zha_device_proxy(hass, config[CONF_DEVICE_ID]).device
     except KeyError, AttributeError:
         return
+    except ValueError as err:
+        raise HomeAssistantError("ZHA is not loaded") from err
     await hass.services.async_call(
         DOMAIN,
         SERVICE_NAMES[config[CONF_TYPE]],
@@ -218,6 +221,8 @@ def _find_inovelli_cluster(hass: HomeAssistant, config: dict[str, Any]) -> Any:
         raise HomeAssistantError(
             f"ZHA device {config[CONF_DEVICE_ID]} not found"
         ) from err
+    except ValueError as err:
+        raise HomeAssistantError("ZHA is not loaded") from err
     try:
         return zha_device.device.find_cluster(cluster_id=INOVELLI_CLUSTER_ID)
     except ValueError as err:
