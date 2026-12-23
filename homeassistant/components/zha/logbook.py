@@ -1,7 +1,7 @@
 """Describe ZHA logbook events."""
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from zha.application.const import ZHA_EVENT
 
@@ -15,6 +15,20 @@ from .helpers import async_get_zha_device_proxy
 
 if TYPE_CHECKING:
     from zha.zigbee.device import ZigbeeDevice
+
+
+def _matches_trigger(expected: Any, actual: Any) -> bool:
+    """Return whether an event value matches the value a device trigger expects.
+
+    A trigger can name only some of the params of an event, like the event trigger
+    it is attached with.
+    """
+    if isinstance(expected, dict) and isinstance(actual, Mapping):
+        return all(
+            key in actual and _matches_trigger(value, actual[key])
+            for key, value in expected.items()
+        )
+    return bool(expected == actual)
 
 
 @callback
@@ -55,10 +69,7 @@ def async_describe_events(
         ):
             all_triggers = zha_device.device_automation_triggers
             for etype_subtype in etype_subtypes:
-                trigger = all_triggers[etype_subtype]
-                if not all(
-                    event_data.get(key) == value for key, value in trigger.items()
-                ):
+                if not _matches_trigger(all_triggers[etype_subtype], event_data):
                     continue
                 event_type, event_subtype = etype_subtype
                 break

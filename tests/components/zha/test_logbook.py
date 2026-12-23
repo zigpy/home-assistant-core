@@ -318,3 +318,60 @@ async def test_zha_logbook_event_device_no_device(hass: HomeAssistant) -> None:
         events[0]["message"]
         == "Shake event was fired with parameters: {'test': 'test'}"
     )
+
+
+async def test_zha_logbook_event_trigger_with_partial_params(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry, mock_devices
+) -> None:
+    """Test events are described by a trigger naming only some of their params."""
+
+    zigpy_device, zha_device = mock_devices
+
+    zigpy_device.device_automation_triggers = {
+        (SHORT_PRESS, "dim_up"): {COMMAND: "step", "params": {"step_mode": 0}},
+        (SHORT_PRESS, "dim_down"): {COMMAND: "step", "params": {"step_mode": 1}},
+    }
+
+    ieee_address = str(zha_device.device.ieee)
+    reg_device = device_registry.async_get_device_by_identifier(
+        ("zha", ieee_address), hass.config_entries.async_entries("zha")[0].entry_id
+    )
+
+    mock_recorder_loaded(hass)
+    assert await async_setup_component(hass, "logbook", {})
+    await hass.async_block_till_done()
+
+    events = mock_humanify(
+        hass,
+        [
+            MockRow(
+                ZHA_EVENT,
+                {
+                    CONF_DEVICE_ID: reg_device.id,
+                    COMMAND: "step",
+                    "device_ieee": ieee_address,
+                    CONF_UNIQUE_ID: f"{ieee_address}:1:0x0008",
+                    "endpoint_id": 1,
+                    "cluster_id": 8,
+                    "params": params,
+                },
+            )
+            for params in (
+                {"step_mode": 0, "step_size": 43},
+                {"step_mode": 1, "step_size": 43},
+                {"step_mode": 2, "step_size": 43},
+                {"step_size": 43},
+                {},
+            )
+        ],
+    )
+
+    assert [event["message"] for event in events] == [
+        "Remote Button Short Press - Dim Up event was fired with parameters: "
+        "{'step_mode': 0, 'step_size': 43}",
+        "Remote Button Short Press - Dim Down event was fired with parameters: "
+        "{'step_mode': 1, 'step_size': 43}",
+        "Step event was fired with parameters: {'step_mode': 2, 'step_size': 43}",
+        "Step event was fired with parameters: {'step_size': 43}",
+        "Step event was fired",
+    ]
