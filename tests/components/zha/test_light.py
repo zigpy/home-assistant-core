@@ -4,6 +4,7 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import AsyncMock, call, patch, sentinel
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 from zha.application.platforms.light.const import FLASH_EFFECTS
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
@@ -23,8 +24,8 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import STATE_OFF, STATE_ON, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.core import HomeAssistant, State
 
 from .common import (
     async_shift_time,
@@ -591,3 +592,43 @@ async def test_light_exception_on_creation(
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert "Error while adding entity from entity data" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cached_on_off", "restored_state", "expected_state"),
+    [
+        # Unavailable is not restored, the state from the attribute cache is kept
+        (1, STATE_UNAVAILABLE, STATE_ON),
+        (0, STATE_UNAVAILABLE, STATE_OFF),
+        # Normal states are
+        (0, STATE_ON, STATE_ON),
+        (1, STATE_OFF, STATE_OFF),
+    ],
+)
+async def test_light_restore_state(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    cached_on_off: int,
+    restored_state: str,
+    expected_state: str,
+) -> None:
+    """Test ZHA light platform restore state."""
+    entity_id = "light.fakemanufacturer_fakemodel"
+    mock_restore_cache(hass, [State(entity_id, restored_state)])
+
+    await setup_zha()
+
+    zigpy_device = zigpy_device_mock(LIGHT_ON_OFF)
+    cluster_on_off = zigpy_device.endpoints[1].on_off
+    cluster_on_off.PLUGGED_ATTR_READS = {"on_off": cached_on_off}
+    update_attribute_cache(cluster_on_off)
+
+    gateway = get_zha_gateway(hass)
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == expected_state

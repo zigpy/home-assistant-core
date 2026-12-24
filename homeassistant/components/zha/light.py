@@ -18,7 +18,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON, Platform
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -197,6 +197,11 @@ class Light(LightEntity, ZHASupportedFeaturesEntity):
     @override
     def restore_external_state_attributes(self, state: State) -> None:
         """Restore entity state."""
+        # An unavailable light has no state or attributes to restore, so keep the state
+        # from the attribute cache
+        if state.state == STATE_UNAVAILABLE:
+            return
+
         color_temp = (
             color_util.color_temperature_kelvin_to_mired(color_temp_k)
             if (
