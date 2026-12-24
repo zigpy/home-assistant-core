@@ -148,7 +148,14 @@ class Sensor(ZHAEntity, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Return the state of the entity."""
-        return self._zha_state.native_value
+        native_value = self._zha_state.native_value
+
+        # Devices can report enum values unknown to ZHA, which are not in the options.
+        # The sensor platform raises an error for them.
+        if (options := self.options) and native_value not in options:
+            return None
+
+        return native_value
 
     @property
     @override

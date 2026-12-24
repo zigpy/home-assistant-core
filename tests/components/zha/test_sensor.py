@@ -32,7 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .common import send_attributes_report
+from .common import send_attributes_report, update_attribute_cache
 from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
 
 ENTITY_ID_NO_PREFIX = "sensor.fakemanufacturer_fakemodel"
@@ -709,6 +709,54 @@ async def test_sensor_name(
         hass_state.attributes.get("friendly_name")
         == f"Test Manf Test Model {expected_friendly_name_suffix}"
     )
+
+
+@pytest.mark.parametrize(
+    ("initial_value", "expected_state"),
+    [
+        (0x01, "Schedule"),
+        (0x03, STATE_UNKNOWN),  # not defined in the ZCL
+    ],
+)
+async def test_enum_sensor_unknown_value(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    initial_value: int,
+    expected_state: str,
+) -> None:
+    """Test an enum sensor whose device reports a value that is not in the options."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [Thermostat.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.THERMOSTAT,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        }
+    )
+    cluster = zigpy_device.endpoints[1].thermostat
+    cluster.PLUGGED_ATTR_READS = {"setpoint_change_source": initial_value}
+    update_attribute_cache(cluster)
+
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The entity is added, whatever value the device has
+    entity_id = ENTITY_ID_PREFIX.format("setpoint_change_source")
+    assert_state(hass, entity_id, expected_state, None)
+
+    await send_attributes_report(hass, cluster, {"setpoint_change_source": 0x00})
+    assert_state(hass, entity_id, "Manual", None)
+
+    # The previous state is not kept
+    await send_attributes_report(hass, cluster, {"setpoint_change_source": 0x03})
+    assert_state(hass, entity_id, STATE_UNKNOWN, None)
 
 
 def assert_state(hass: HomeAssistant, entity_id, state, unit_of_measurement):
