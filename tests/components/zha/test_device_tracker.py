@@ -21,7 +21,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway,
     get_zha_gateway_proxy,
 )
-from homeassistant.const import STATE_HOME, STATE_NOT_HOME, Platform
+from homeassistant.const import STATE_HOME, STATE_NOT_HOME, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -103,3 +103,20 @@ async def test_device_tracker(
     assert entity.is_connected is True
     assert entity.source_type == SourceType.ROUTER
     assert entity.battery_level == 100
+
+    # the device is away once it is not seen anymore
+    zigpy_device.last_seen = time.time() - timedelta(hours=7).total_seconds()
+    async_fire_time_changed(hass, next_update + timedelta(seconds=30))
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    # and stays away when ZHA considers the device unavailable
+    zha_device_proxy.device.update_available(False)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_NOT_HOME
+
+    # it is only unavailable after it left the network
+    gateway.device_left(zigpy_device)
+    async_fire_time_changed(hass, next_update + timedelta(seconds=60))
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE

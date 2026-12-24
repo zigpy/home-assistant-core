@@ -49,6 +49,12 @@ class ZHADeviceScannerEntity(ScannerEntity, ZHAEntity):
 
     @property
     @override
+    def available(self) -> bool:
+        """Return if the device is on the network, one that is not seen is away."""
+        return self.entity_data.device_proxy.device.on_network
+
+    @property
+    @override
     def is_connected(self) -> bool:
         """Return true if the device is connected to the network."""
         return self._zha_state.connected
