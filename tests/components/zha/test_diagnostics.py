@@ -14,7 +14,8 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
-from zigpy.types import EUI64, NWK
+from zigpy.state import Key
+from zigpy.types import EUI64, NWK, KeyData
 from zigpy.zcl.clusters import security
 
 from homeassistant.components.diagnostics import REDACTED
@@ -93,6 +94,58 @@ async def test_diagnostics_for_config_entry(
     assert diagnostics_data == snapshot(
         exclude=props("created_at", "modified_at", "entry_id", "versions")
     )
+
+
+async def test_diagnostics_for_config_entry_redacts_keys(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    setup_zha: Callable[..., Coroutine[None]],
+) -> None:
+    """Test the network's keys are redacted from the config entry diagnostics."""
+    await setup_zha(
+        {
+            "zigpy_config": {
+                "network": {
+                    "channel": 20,
+                    "key": list(range(16)),
+                    "tc_link_key": list(range(16, 32)),
+                }
+            }
+        }
+    )
+    app = get_zha_gateway(hass).application_controller
+    app.energy_scan.side_effect = None
+    app.energy_scan.return_value = {c: c for c in range(11, 26 + 1)}
+
+    network_info = app.state.network_info
+    network_info.tc_link_key = Key(key=KeyData(range(16, 32)))
+    network_info.key_table = [
+        Key(
+            key=KeyData(range(32, 48)),
+            partner_ieee=EUI64.convert("11:22:33:44:55:66:77:88"),
+        )
+    ]
+    network_info.stack_specific = {
+        "ezsp": {"hashed_tclk": bytes(range(48, 64)).hex()},
+        "zstack": {"tclk_seed": bytes(range(64, 80)).hex()},
+    }
+
+    diagnostics_data = await get_diagnostics_for_config_entry(
+        hass, hass_client, config_entry
+    )
+
+    assert diagnostics_data["config"]["zigpy_config"] == {
+        "network": {"channel": 20, "key": REDACTED, "tc_link_key": REDACTED}
+    }
+    network_info_data = diagnostics_data["application_state"]["network_info"]
+    assert network_info_data["network_key"] == REDACTED
+    assert network_info_data["tc_link_key"] == REDACTED
+    assert network_info_data["key_table"] == REDACTED
+    assert network_info_data["stack_specific"] == {
+        "ezsp": {"hashed_tclk": REDACTED},
+        "zstack": {"tclk_seed": REDACTED},
+    }
 
 
 async def test_diagnostics_for_device(

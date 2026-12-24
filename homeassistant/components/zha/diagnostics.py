@@ -7,7 +7,12 @@ from typing import Any
 from zha.application.const import ATTR_IEEE
 from zha.application.gateway import Gateway
 from zigpy.application import ControllerApplication
-from zigpy.config import CONF_BLOCKED_DEVICES, CONF_NWK_EXTENDED_PAN_ID
+from zigpy.config import (
+    CONF_BLOCKED_DEVICES,
+    CONF_NWK_EXTENDED_PAN_ID,
+    CONF_NWK_KEY,
+    CONF_NWK_TC_LINK_KEY,
+)
 from zigpy.types import Channels
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -31,6 +36,12 @@ KEYS_TO_REDACT = {
     CONF_UNIQUE_ID,
     CONF_ALARM_MASTER_CODE,
     "network_key",
+    CONF_NWK_KEY,
+    CONF_NWK_TC_LINK_KEY,
+    "key_table",
+    # Link keys of devices can be derived from these
+    "hashed_tclk",
+    "tclk_seed",
     CONF_NWK_EXTENDED_PAN_ID,
     CONF_BLOCKED_DEVICES,
     "partner_ieee",

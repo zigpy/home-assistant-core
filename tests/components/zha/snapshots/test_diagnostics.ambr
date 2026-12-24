@@ -30,8 +30,7 @@
         'children': list([
         ]),
         'extended_pan_id': '**REDACTED**',
-        'key_table': list([
-        ]),
+        'key_table': '**REDACTED**',
         'metadata': dict({
         }),
         'network_key': '**REDACTED**',
@@ -47,30 +46,7 @@
         'source': None,
         'stack_specific': dict({
         }),
-        'tc_link_key': dict({
-          'key': list([
-            90,
-            105,
-            103,
-            66,
-            101,
-            101,
-            65,
-            108,
-            108,
-            105,
-            97,
-            110,
-            99,
-            101,
-            48,
-            57,
-          ]),
-          'partner_ieee': '**REDACTED**',
-          'rx_counter': 0,
-          'seq': 0,
-          'tx_counter': 0,
-        }),
+        'tc_link_key': '**REDACTED**',
         'tx_power': None,
       }),
       'node_info': dict({
