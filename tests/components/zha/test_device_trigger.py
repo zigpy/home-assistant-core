@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_get_device_automa
 from zha.application.const import ATTR_ENDPOINT_ID, RadioType
 from zha.quirks import DEVICE_REGISTRY
 from zigpy.application import ControllerApplication
+from zigpy.config import CONF_DEVICE, CONF_DEVICE_PATH
 from zigpy.device import ZigbeeDevice as ZigpyDevice
 import zigpy.profiles.zha
 import zigpy.types
@@ -17,7 +18,15 @@ from homeassistant.components.device_automation import (
     DeviceAutomationType,
     InvalidDeviceAutomationConfig,
 )
-from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.components.homeassistant_hardware.helpers import (
+    async_register_firmware_update_in_progress,
+)
+from homeassistant.components.zha.helpers import (
+    get_zha_data,
+    get_zha_gateway,
+    get_zha_gateway_proxy,
+)
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
@@ -479,9 +488,10 @@ async def test_validate_trigger_config_missing_info(
     await gateway.async_device_initialized(zha_device.device)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # After we unload the config entry, trigger info was not cached on startup, nor can
-    # it be pulled from the current device, making it impossible to validate triggers
+    # Without the cache, trigger info can't be found after the config entry is unloaded,
+    # making it impossible to validate triggers
     await hass.config_entries.async_unload(config_entry.entry_id)
+    get_zha_data(hass).device_trigger_cache = {}
 
     reg_device = device_registry.async_get_device_by_identifier(
         ("zha", str(zha_device.ieee)), config_entry.entry_id
@@ -548,14 +558,7 @@ async def test_validate_trigger_config_unloaded_bad_info(
     await gateway.async_device_initialized(zha_device.device)
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # After we unload the config entry, trigger info was not cached on startup, nor can
-    # it be pulled from the current device, making it impossible to validate triggers
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-    # Reload ZHA to persist the device info in the cache
-    await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
+    # Unload the config entry to persist the device info in the cache
     await hass.config_entries.async_unload(config_entry.entry_id)
 
     reg_device = device_registry.async_get_device_by_identifier(
@@ -587,26 +590,149 @@ async def test_validate_trigger_config_unloaded_bad_info(
     assert "Unable to find trigger" in caplog.text
 
 
-async def test_device_trigger_cache_built_with_quirk_resolver(
+async def _setup_zha_with_remote(
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    zigpy_app_controller: ControllerApplication,
+    setup_zha: Callable[..., Coroutine[None]],
+) -> dr.DeviceEntry:
+    """Set up ZHA with a remote that has a device trigger."""
+    remote = ZigpyDevice(
+        application=zigpy_app_controller,
+        ieee=zigpy.types.EUI64.convert("aa:bb:cc:dd:11:22:33:44"),
+        nwk=0x1234,
+    )
+    remote.device_automation_triggers = {
+        (SHORT_PRESS, SHORT_PRESS): {COMMAND: COMMAND_SINGLE}
+    }
+    zigpy_app_controller.devices[remote.ieee] = remote
+
+    await setup_zha()
+
+    reg_device = device_registry.async_get_device_by_identifier(
+        ("zha", str(remote.ieee)), config_entry.entry_id
+    )
+    assert reg_device is not None
+    return reg_device
+
+
+async def test_device_trigger_cache_after_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
     zigpy_app_controller: ControllerApplication,
     setup_zha: Callable[..., Coroutine[None]],
 ) -> None:
-    """Test the early device trigger cache is built with quirk resolution.
-
-    Regression test: without quirk resolution, quirk-defined triggers (e.g.
-    remote button presses) are missing whenever the cache is used as a
-    fallback (i.e. before ZHA has finished loading).
-    """
+    """Test the triggers of an unloaded network don't need a second database load."""
     with patch.object(
         RadioType.ezsp.controller,
         "new",
         AsyncMock(return_value=zigpy_app_controller),
     ) as mock_new:
-        await setup_zha()
+        reg_device = await _setup_zha_with_remote(
+            device_registry, config_entry, zigpy_app_controller, setup_zha
+        )
 
-    # Both the trigger cache app and the gateway app must quirk-resolve devices
-    assert len(mock_new.await_args_list) == 2
-    assert all(
-        call.kwargs.get("device_resolver") == DEVICE_REGISTRY.resolve
-        for call in mock_new.await_args_list
+    assert mock_new.await_count == 1
+
+    # A device that joins after the setup is cached too
+    joined = ZigpyDevice(
+        application=zigpy_app_controller,
+        ieee=zigpy.types.EUI64.convert("aa:bb:cc:dd:55:66:77:88"),
+        nwk=0x5678,
     )
+    zigpy_app_controller.devices[joined.ieee] = joined
+    await get_zha_gateway(hass).async_device_initialized(joined)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+    joined_device = device_registry.async_get_device_by_identifier(
+        ("zha", str(joined.ieee)), config_entry.entry_id
+    )
+    assert joined_device is not None
+    assert joined_device.id in get_zha_data(hass).device_trigger_cache
+
+    assert get_zha_data(hass).device_trigger_cache[reg_device.id] == (
+        "aa:bb:cc:dd:11:22:33:44",
+        {
+            ("device_offline", "device_offline"): {
+                "device_event_type": "device_offline"
+            },
+            (SHORT_PRESS, SHORT_PRESS): {COMMAND: COMMAND_SINGLE},
+        },
+    )
+
+
+@pytest.mark.parametrize("firmware_update", [False, True])
+async def test_device_trigger_cache_after_failed_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    zigpy_app_controller: ControllerApplication,
+    setup_zha: Callable[..., Coroutine[None]],
+    firmware_update: bool,
+) -> None:
+    """Test the device triggers are loaded from the database if setting up ZHA fails."""
+    reg_device = await _setup_zha_with_remote(
+        device_registry, config_entry, zigpy_app_controller, setup_zha
+    )
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+    # As after a restart of Home Assistant
+    get_zha_data(hass).device_trigger_cache = {}
+
+    if firmware_update:
+        async_register_firmware_update_in_progress(
+            hass, config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH], "skyconnect"
+        )
+
+    with (
+        patch.object(
+            RadioType.ezsp.controller,
+            "new",
+            AsyncMock(return_value=zigpy_app_controller),
+        ) as mock_new,
+        patch.object(zigpy_app_controller, "startup", side_effect=TimeoutError),
+        patch(
+            "homeassistant.components.zha.warn_on_wrong_silabs_firmware",
+            return_value=False,
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    # Quirk-defined triggers (e.g. remote button presses) need the quirk resolver
+    assert mock_new.await_args.kwargs["device_resolver"] == DEVICE_REGISTRY.resolve
+
+    ieee, triggers = get_zha_data(hass).device_trigger_cache[reg_device.id]
+    assert ieee == "aa:bb:cc:dd:11:22:33:44"
+    assert triggers[(SHORT_PRESS, SHORT_PRESS)] == {COMMAND: COMMAND_SINGLE}
+
+
+async def test_device_trigger_cache_load_failure_keeps_retrying(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    zigpy_app_controller: ControllerApplication,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that setup is still retried if the device triggers can't be loaded."""
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch.object(
+            RadioType.ezsp.controller,
+            "new",
+            AsyncMock(side_effect=[zigpy_app_controller, OSError("database error")]),
+        ),
+        patch.object(zigpy_app_controller, "startup", side_effect=TimeoutError),
+        patch(
+            "homeassistant.components.zha.warn_on_wrong_silabs_firmware",
+            return_value=False,
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert "Failed to load the ZHA device triggers" in caplog.text

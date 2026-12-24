@@ -178,48 +178,20 @@ def _raise_if_port_in_use(hass: HomeAssistant, device_path: str) -> None:
         )
 
 
-async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
-    """Set up ZHA.
+async def _async_cache_device_triggers(
+    hass: HomeAssistant, config_entry: ConfigEntry
+) -> None:
+    """Cache the device triggers of a network that could not be set up.
 
-    Will automatically load components to support devices found on the network.
+    Device automations can still be attached that way, they work once a later setup
+    succeeds. The devices are loaded from the database, without the radio.
     """
-
-    # Try to perform an in-place migration if we detect that the device path can be made
-    # unique
-    device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
-    usb_device = await hass.async_add_executor_job(usb_device_from_path, device_path)
-
-    if (
-        usb_device is not None
-        and device_path != usb_device.device
-        # Identical adapters without a unique serial number share one by-id link, which
-        # can point to either of them, so their path is kept as configured
-        and has_unique_serial_number(usb_device)
-    ):
-        _LOGGER.info(
-            "Migrating ZHA device path from %s to %s", device_path, usb_device.device
-        )
-        async_update_device_path(hass, config_entry, usb_device.device)
-        device_path = usb_device.device
-
-    # The radio may have moved between the host and a serial proxy, or between proxies
-    if (new_path := async_find_moved_serial_port(hass, device_path)) is not None:
-        _LOGGER.info("Following ZHA device path from %s to %s", device_path, new_path)
-        async_update_device_path(hass, config_entry, new_path)
-        device_path = new_path
-
-    ha_zha_data: HAZHAData = get_zha_data(hass)
-    ha_zha_data.config_entry = config_entry
-    zha_lib_data: ZHAData = create_zha_config(hass, ha_zha_data)
-
-    zha_gateway = await Gateway.async_from_config(zha_lib_data)
-
-    # Load and cache device trigger information early. Quirks were registered by
-    # `Gateway.async_from_config` above, so pass the resolver to quirk devices
-    # and surface quirk-defined triggers (e.g. remote button presses).
     device_registry = dr.async_get(hass)
     radio_mgr = ZhaRadioManager.from_config_entry(hass, config_entry)
+    device_trigger_cache: dict[str, tuple[str, dict]] = {}
 
+    # Quirks were registered by `Gateway.async_from_config`, so pass the resolver to
+    # quirk devices and surface quirk-defined triggers (e.g. remote button presses)
     async with radio_mgr.create_zigpy_app(
         connect=False, device_resolver=DEVICE_REGISTRY.resolve
     ) as app:
@@ -231,14 +203,22 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
             if dev_entry is None:
                 continue
 
-            zha_lib_data.device_trigger_cache[dev_entry.id] = (
+            device_trigger_cache[dev_entry.id] = (
                 str(dev.ieee),
                 get_device_automation_triggers(dev),
             )
-        ha_zha_data.device_trigger_cache = zha_lib_data.device_trigger_cache
 
-    _LOGGER.debug("Trigger cache: %s", zha_lib_data.device_trigger_cache)
+    get_zha_data(hass).device_trigger_cache = device_trigger_cache
+    _LOGGER.debug("Trigger cache: %s", device_trigger_cache)
 
+
+async def _async_initialize_gateway(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    zha_gateway: Gateway,
+    device_path: str,
+) -> None:
+    """Connect to the radio and load the devices."""
     # Check if firmware update is in progress for this device
     _raise_if_port_in_use(hass, device_path)
 
@@ -274,6 +254,54 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
                 raise ConfigEntryNotReady from ezsp_exc
 
         raise ConfigEntryNotReady from exc
+
+
+async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    """Set up ZHA.
+
+    Will automatically load components to support devices found on the network.
+    """
+
+    # Try to perform an in-place migration if we detect that the device path can be made
+    # unique
+    device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
+    usb_device = await hass.async_add_executor_job(usb_device_from_path, device_path)
+
+    if (
+        usb_device is not None
+        and device_path != usb_device.device
+        # Identical adapters without a unique serial number share one by-id link, which
+        # can point to either of them, so their path is kept as configured
+        and has_unique_serial_number(usb_device)
+    ):
+        _LOGGER.info(
+            "Migrating ZHA device path from %s to %s", device_path, usb_device.device
+        )
+        async_update_device_path(hass, config_entry, usb_device.device)
+        device_path = usb_device.device
+
+    # The radio may have moved between the host and a serial proxy, or between proxies
+    if (new_path := async_find_moved_serial_port(hass, device_path)) is not None:
+        _LOGGER.info("Following ZHA device path from %s to %s", device_path, new_path)
+        async_update_device_path(hass, config_entry, new_path)
+        device_path = new_path
+
+    ha_zha_data: HAZHAData = get_zha_data(hass)
+    ha_zha_data.config_entry = config_entry
+    zha_lib_data: ZHAData = create_zha_config(hass, ha_zha_data)
+
+    zha_gateway = await Gateway.async_from_config(zha_lib_data)
+    device_registry = dr.async_get(hass)
+
+    try:
+        await _async_initialize_gateway(hass, config_entry, zha_gateway, device_path)
+    except ConfigEntryError, ConfigEntryNotReady:
+        try:
+            await _async_cache_device_triggers(hass, config_entry)
+        except Exception:
+            _LOGGER.exception("Failed to load the ZHA device triggers")
+
+        raise
 
     repairs.async_delete_blocking_issues(hass)
 
@@ -342,6 +370,17 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
 
     ha_zha_data = get_zha_data(hass)
+
+    # Device automations use the cache while ZHA is not running, e.g. during a reload
+    if ha_zha_data.gateway_proxy is not None:
+        ha_zha_data.device_trigger_cache = {
+            device_proxy.device_id: (
+                str(device_proxy.device.ieee),
+                device_proxy.device.device_automation_triggers,
+            )
+            for device_proxy in ha_zha_data.gateway_proxy.device_proxies.values()
+        }
+
     ha_zha_data.config_entry = None
     ha_zha_data.gateway_proxy = None
     ha_zha_data.update_coordinator = None
