@@ -524,3 +524,32 @@ async def test_create_zigpy_app_connect_oserror(
     with pytest.raises(HomeAssistantError, match="Failed to connect to Zigbee adapter"):
         async with radio_manager.create_zigpy_app():
             pytest.fail("Should not be reached")
+
+
+@pytest.mark.parametrize(
+    ("connect", "expected_delays"),
+    [
+        pytest.param(True, [1.23], id="connected"),
+        pytest.param(False, [], id="not connected"),
+    ],
+)
+async def test_create_zigpy_app_connect_delay(
+    radio_manager: ZhaRadioManager,
+    mock_app: AsyncMock,
+    connect: bool,
+    expected_delays: list[float],
+) -> None:
+    """Test the delay after closing the radio is skipped if it was never opened."""
+    radio_manager.radio_type = RadioType.ezsp
+    radio_manager.device_settings = {CONF_DEVICE_PATH: "/dev/ttyZigbee"}
+
+    with (
+        patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 1.23),
+        patch("homeassistant.components.zha.radio_manager.asyncio.sleep") as mock_sleep,
+    ):
+        async with radio_manager.create_zigpy_app(connect=connect):
+            pass
+
+    assert mock_app.connect.await_count == int(connect)
+    assert mock_app.shutdown.await_count == 1
+    assert [call.args[0] for call in mock_sleep.await_args_list] == expected_delays

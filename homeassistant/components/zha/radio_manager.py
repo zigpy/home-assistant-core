@@ -233,7 +233,11 @@ class ZhaRadioManager:
             yield app
         finally:
             await app.shutdown()
-            await asyncio.sleep(CONNECT_DELAY_S)
+
+            # Give the adapter time before the next connection. The port was never
+            # opened if we did not connect
+            if connect:
+                await asyncio.sleep(CONNECT_DELAY_S)
 
     async def restore_backup(
         self,
