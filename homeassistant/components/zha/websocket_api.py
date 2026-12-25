@@ -88,16 +88,11 @@ _LOGGER = logging.getLogger(__name__)
 TYPE = "type"
 CLIENT = "client"
 ID = "id"
-DEVICE_INFO = "device_info"
 
 ATTR_NEW_CHANNEL = "new_channel"
 ATTR_TARGET_IEEE = "target_ieee"
 
 BINDINGS = "bindings"
-
-SERVICE_DIRECT_ZIGBEE_BIND = "issue_direct_zigbee_bind"
-SERVICE_DIRECT_ZIGBEE_UNBIND = "issue_direct_zigbee_unbind"
-SERVICE_ZIGBEE_BIND = "service_zigbee_bind"
 
 
 ZHA_CONFIG_SCHEMAS = {

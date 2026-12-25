@@ -26,13 +26,11 @@ import zigpy.device
 from zigpy.exceptions import NetworkNotFormed
 
 from homeassistant import config_entries
-from homeassistant.components import usb
 from homeassistant.components.homeassistant_hardware.firmware_config_flow import (
     ZigbeeFlowStrategy,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
 from . import repairs
 from .const import (
@@ -85,9 +83,6 @@ HARDWARE_DISCOVERY_SCHEMA = probatio.Schema(
         probatio.Optional("flow_strategy"): probatio.All(
             str, probatio.Coerce(ZigbeeFlowStrategy)
         ),
-        probatio.Optional("tx_power"): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=0, max=10)
-        ),
     }
 )
 
@@ -95,10 +90,7 @@ HARDWARE_MIGRATION_SCHEMA = probatio.Schema(
     {
         probatio.Required("new_discovery_info"): HARDWARE_DISCOVERY_SCHEMA,
         probatio.Required("old_discovery_info"): probatio.Schema(
-            {
-                probatio.Exclusive("hw", "discovery"): HARDWARE_DISCOVERY_SCHEMA,
-                probatio.Exclusive("usb", "discovery"): UsbServiceInfo,
-            }
+            {probatio.Required("hw"): HARDWARE_DISCOVERY_SCHEMA}
         ),
     }
 )
@@ -120,21 +112,6 @@ def _allow_overwrite_ezsp_ieee(
     """Return a new backup with the flag to allow overwriting the EZSP EUI64."""
     new_stack_specific = copy.deepcopy(backup.network_info.stack_specific)
     new_stack_specific.setdefault("ezsp", {})[EZSP_OVERWRITE_EUI64] = True
-
-    return backup.replace(
-        network_info=backup.network_info.replace(stack_specific=new_stack_specific)
-    )
-
-
-def _prevent_overwrite_ezsp_ieee(
-    backup: zigpy.backups.NetworkBackup,
-) -> zigpy.backups.NetworkBackup:
-    """Return a new backup without the flag to allow overwriting the EZSP EUI64."""
-    if "ezsp" not in backup.network_info.stack_specific:
-        return backup
-
-    new_stack_specific = copy.deepcopy(backup.network_info.stack_specific)
-    new_stack_specific.setdefault("ezsp", {}).pop(EZSP_OVERWRITE_EUI64, None)
 
     return backup.replace(
         network_info=backup.network_info.replace(stack_specific=new_stack_specific)
@@ -371,7 +348,7 @@ class ZhaMultiPANMigrationHelper:
 
     This class is currently only intended to be used when changing the firmware on the
     radio used in the Home Assistant SkyConnect USB stick and the Home Assistant Yellow
-    from Zigbee only firmware to firmware supporting both Zigbee and Thread.
+    from firmware supporting both Zigbee and Thread back to Zigbee only firmware.
     """
 
     def __init__(
@@ -405,13 +382,7 @@ class ZhaMultiPANMigrationHelper:
             migration_data["new_discovery_info"]["port"]
         )
 
-        if "hw" in migration_data["old_discovery_info"]:
-            old_device_path = migration_data["old_discovery_info"]["hw"]["port"]["path"]
-        else:  # usb
-            device = migration_data["old_discovery_info"]["usb"].device
-            old_device_path = await self._hass.async_add_executor_job(
-                usb.get_serial_by_id, device
-            )
+        old_device_path = migration_data["old_discovery_info"]["hw"]["port"]["path"]
 
         if self._config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] != old_device_path:
             # ZHA is using another radio, do nothing
@@ -422,12 +393,9 @@ class ZhaMultiPANMigrationHelper:
             await self._hass.config_entries.async_unload(self._config_entry.entry_id)
 
         # Temporarily connect to the old radio to read its settings
-        config_entry_data = self._config_entry.data
-        old_radio_mgr = ZhaRadioManager()
-        old_radio_mgr.hass = self._hass
-        old_radio_mgr.device_path = config_entry_data[CONF_DEVICE][CONF_DEVICE_PATH]
-        old_radio_mgr.device_settings = config_entry_data[CONF_DEVICE]
-        old_radio_mgr.radio_type = RadioType[config_entry_data[CONF_RADIO_TYPE]]
+        old_radio_mgr = ZhaRadioManager.from_config_entry(
+            self._hass, self._config_entry
+        )
 
         for retry in range(BACKUP_RETRIES):
             try:

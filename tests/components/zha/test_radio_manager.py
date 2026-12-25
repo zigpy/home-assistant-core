@@ -19,7 +19,6 @@ from homeassistant.components.zha.radio_manager import ProbeResult, ZhaRadioMana
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.service_info.usb import UsbServiceInfo
 
 PROBE_FUNCTION_PATH = "zigbee.application.ControllerApplication.probe"
 
@@ -130,58 +129,6 @@ async def test_migrate_matching_port(
                 },
                 "radio_type": "efr32",
             }
-        },
-    }
-
-    migration_helper = radio_manager.ZhaMultiPANMigrationHelper(hass, config_entry)
-    assert await migration_helper.async_initiate_migration(migration_data)
-
-    # Check the ZHA config entry data is updated
-    assert config_entry.data == {
-        "device": {
-            "path": "socket://some/virtual_port",
-            "baudrate": 115200,
-            "flow_control": "hardware",
-        },
-        "radio_type": "ezsp",
-    }
-    assert config_entry.title == "Test Updated"
-
-    await migration_helper.async_finish_migration()
-
-
-@patch(
-    "homeassistant.components.zha.radio_manager.ZhaRadioManager.detect_radio_type",
-    mock_detect_radio_type(),
-)
-@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
-@pytest.mark.usefixtures("mock_create_zigpy_app")
-async def test_migrate_matching_port_usb(
-    hass: HomeAssistant,
-) -> None:
-    """Test automatic migration."""
-    # Set up the config entry
-    config_entry = MockConfigEntry(
-        data={"device": {"path": "/dev/ttyTEST123"}, "radio_type": "ezsp"},
-        domain=DOMAIN,
-        options={},
-        title="Test",
-        version=3,
-    )
-    config_entry.add_to_hass(hass)
-
-    migration_data = {
-        "new_discovery_info": {
-            "name": "Test Updated",
-            "port": {
-                "path": "socket://some/virtual_port",
-                "baudrate": 115200,
-                "flow_control": "hardware",
-            },
-            "radio_type": "efr32",
-        },
-        "old_discovery_info": {
-            "usb": UsbServiceInfo("/dev/ttyTEST123", "blah", "blah", None, None, None)
         },
     }
 

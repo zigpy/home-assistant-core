@@ -1,7 +1,6 @@
 """Support for ZHA covers."""
 
 import functools
-import logging
 from typing import Any, override
 
 from zha.application.platforms.cover import Shade as ZhaShade
@@ -28,8 +27,6 @@ from .helpers import (
     convert_zha_error_to_ha_error,
     get_zha_data,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(

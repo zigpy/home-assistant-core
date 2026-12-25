@@ -83,7 +83,6 @@ SETUP_STRATEGY_ADVANCED = "setup_strategy_advanced"
 # For the advanced paths, we allow users to pick how to form a network: form a brand new
 # network, use the settings currently on the stick, restore from a database backup, or
 # restore from a JSON backup
-FORMATION_STRATEGY = "formation_strategy"
 FORMATION_FORM_NEW_NETWORK = "form_new_network"
 FORMATION_FORM_INITIAL_NETWORK = "form_initial_network"
 FORMATION_REUSE_SETTINGS = "reuse_settings"

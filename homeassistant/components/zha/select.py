@@ -1,7 +1,6 @@
 """Support for ZHA controls using the select platform."""
 
 import functools
-import logging
 from typing import override
 
 from homeassistant.components.select import SelectEntity
@@ -18,8 +17,6 @@ from .helpers import (
     convert_zha_error_to_ha_error,
     get_zha_data,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(

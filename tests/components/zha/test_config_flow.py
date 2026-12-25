@@ -1816,18 +1816,6 @@ def test_allow_overwrite_ezsp_ieee() -> None:
     assert new_backup.network_info.stack_specific["ezsp"][EZSP_OVERWRITE_EUI64] is True
 
 
-def test_prevent_overwrite_ezsp_ieee() -> None:
-    """Test modifying the backup to prevent bellows from overriding the IEEE address."""
-    backup = zigpy.backups.NetworkBackup()
-    backup.network_info.stack_specific["ezsp"] = {EZSP_OVERWRITE_EUI64: True}
-    new_backup = radio_manager._prevent_overwrite_ezsp_ieee(backup)
-
-    assert backup != new_backup
-    assert not new_backup.network_info.stack_specific.get("ezsp", {}).get(
-        EZSP_OVERWRITE_EUI64
-    )
-
-
 @pytest.fixture
 def advanced_pick_radio(hass: HomeAssistant) -> Generator[RadioPicker]:
     """Fixture for the first step of the config flow (where a radio is picked)."""

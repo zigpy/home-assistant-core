@@ -15,7 +15,6 @@ from zha.zigbee.device import DeviceFirmwareInfoUpdatedEvent
 from zigpy.application import ControllerApplication
 import zigpy.device
 from zigpy.profiles import zha
-from zigpy.types.basic import uint16_t
 from zigpy.zcl.clusters import general, lighting
 
 from homeassistant.components.zha import const as zha_const
@@ -25,7 +24,6 @@ from homeassistant.components.zha.helpers import (
     ZHAGroupProxy,
     _group_id_from_device_identifier,
     cluster_command_schema_to_vol_schema,
-    convert_to_zcl_values,
     create_zha_config,
     exclude_none_values,
     get_zha_data,
@@ -189,86 +187,6 @@ async def test_zcl_schema_conversions(hass: HomeAssistant) -> None:
         custom_serializer=cv.custom_serializer,
     )
     assert vol_schema == expected_schema
-
-    raw_data = {
-        "update_flags": ["Action", "Start Hue"],
-        "action": "Activate from current hue",
-        "direction": "Increment",
-        "time": 20,
-        "start_hue": 196,
-    }
-
-    converted_data = convert_to_zcl_values(raw_data, command_schema)
-
-    assert isinstance(
-        converted_data["update_flags"], lighting.Color.ColorLoopUpdateFlags
-    )
-    assert lighting.Color.ColorLoopUpdateFlags.Action in converted_data["update_flags"]
-    assert (
-        lighting.Color.ColorLoopUpdateFlags.Start_Hue in converted_data["update_flags"]
-    )
-
-    assert isinstance(converted_data["action"], lighting.Color.ColorLoopAction)
-    assert (
-        converted_data["action"]
-        == lighting.Color.ColorLoopAction.Activate_from_current_hue
-    )
-
-    assert isinstance(converted_data["direction"], lighting.Color.ColorLoopDirection)
-    assert converted_data["direction"] == lighting.Color.ColorLoopDirection.Increment
-
-    assert isinstance(converted_data["time"], uint16_t)
-    assert converted_data["time"] == 20
-
-    assert isinstance(converted_data["start_hue"], uint16_t)
-    assert converted_data["start_hue"] == 196
-
-    raw_data = {
-        "update_flags": [0b0000_0001, 0b0000_1000],
-        "action": 0x02,
-        "direction": 0x01,
-        "time": 20,
-        "start_hue": 196,
-    }
-
-    converted_data = convert_to_zcl_values(raw_data, command_schema)
-
-    assert isinstance(
-        converted_data["update_flags"], lighting.Color.ColorLoopUpdateFlags
-    )
-    assert lighting.Color.ColorLoopUpdateFlags.Action in converted_data["update_flags"]
-    assert (
-        lighting.Color.ColorLoopUpdateFlags.Start_Hue in converted_data["update_flags"]
-    )
-
-    assert isinstance(converted_data["action"], lighting.Color.ColorLoopAction)
-    assert (
-        converted_data["action"]
-        == lighting.Color.ColorLoopAction.Activate_from_current_hue
-    )
-
-    assert isinstance(converted_data["direction"], lighting.Color.ColorLoopDirection)
-    assert converted_data["direction"] == lighting.Color.ColorLoopDirection.Increment
-
-    assert isinstance(converted_data["time"], uint16_t)
-    assert converted_data["time"] == 20
-
-    assert isinstance(converted_data["start_hue"], uint16_t)
-    assert converted_data["start_hue"] == 196
-
-    # This time, the update flags bitmap is empty
-    raw_data = {
-        "update_flags": [],
-        "action": 0x02,
-        "direction": 0x01,
-        "time": 20,
-        "start_hue": 196,
-    }
-
-    converted_data = convert_to_zcl_values(raw_data, command_schema)
-
-    # No flags are passed through
-    assert converted_data["update_flags"] == 0
 
 
 @pytest.mark.parametrize(

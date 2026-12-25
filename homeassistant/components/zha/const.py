@@ -11,10 +11,8 @@ ATTR_DURATION = "duration"
 ATTR_INSTALL_CODE = "install_code"
 ATTR_QR_CODE = "qr_code"
 ATTR_SOURCE_IEEE = "source_ieee"
-ATTR_ATTRIBUTES = "attributes"
 ATTR_AVAILABLE = "available"
 ATTR_DEVICE_TYPE = "device_type"
-ATTR_CLUSTER_NAME = "cluster_name"
 ATTR_ENDPOINT_NAMES = "endpoint_names"
 ATTR_IEEE = "ieee"
 ATTR_LAST_SEEN = "last_seen"
@@ -29,7 +27,6 @@ ATTR_EXPOSES_FEATURES = "exposes_features"
 ATTR_ROUTES = "routes"
 ATTR_RSSI = "rssi"
 ATTR_SIGNATURE = "signature"
-ATTR_SUCCESS = "success"
 
 
 CONF_ALARM_MASTER_CODE = "alarm_master_code"
@@ -38,7 +35,6 @@ CONF_ALARM_ARM_REQUIRES_CODE = "alarm_arm_requires_code"
 
 CONF_RADIO_TYPE = "radio_type"
 CONF_USB_PATH = "usb_path"
-CONF_USE_THREAD = "use_thread"
 CONF_BAUDRATE = "baudrate"
 CONF_FLOW_CONTROL = "flow_control"
 
@@ -61,7 +57,6 @@ CONF_DEVICE_CONFIG = "device_config"
 CUSTOM_CONFIGURATION = "custom_configuration"
 
 DATA_ZHA = "zha"
-DATA_ZHA_DEVICE_TRIGGER_CACHE = "zha_device_trigger_cache"
 
 DEFAULT_DATABASE_NAME = "zigbee.db"
 
@@ -76,8 +71,6 @@ GROUP_ID = "group_id"
 
 GROUP_IDS = "group_ids"
 GROUP_NAME = "group_name"
-
-MFG_CLUSTER_ID_START = 0xFC00
 
 ZHA_ALARM_OPTIONS = "zha_alarm_options"
 ZHA_OPTIONS = "zha_options"

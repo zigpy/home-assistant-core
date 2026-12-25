@@ -82,16 +82,6 @@ class ZhaFan(FanEntity, ZHASupportedFeaturesEntity):
         return self._zha_state.preset_modes
 
     @property
-    def default_on_percentage(self) -> int:
-        """Return the default on percentage."""
-        return self._zha_state.default_on_percentage
-
-    @property
-    def speed_range(self) -> tuple[int, int]:
-        """Return the range of speeds the fan supports. Off is not included."""
-        return self._zha_state.speed_range
-
-    @property
     @override
     def speed_count(self) -> int:
         """Return the number of speeds the fan supports."""

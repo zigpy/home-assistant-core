@@ -37,10 +37,6 @@ KEYS_TO_REDACT = {
     "device_ieee",
 }
 
-ATTRIBUTES = "attributes"
-CLUSTER_DETAILS = "cluster_details"
-UNSUPPORTED_ATTRIBUTES = "unsupported_attributes"
-
 BELLOWS_VERSION = version("bellows")
 ZIGPY_VERSION = version("zigpy")
 ZIGPY_DECONZ_VERSION = version("zigpy-deconz")

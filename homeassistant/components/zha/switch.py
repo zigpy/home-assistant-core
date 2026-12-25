@@ -1,7 +1,6 @@
 """Switches on Zigbee Home Automation networks."""
 
 import functools
-import logging
 from typing import Any, override
 
 from homeassistant.components.switch import SwitchEntity
@@ -18,8 +17,6 @@ from .helpers import (
     convert_zha_error_to_ha_error,
     get_zha_data,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(

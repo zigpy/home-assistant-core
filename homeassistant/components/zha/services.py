@@ -44,13 +44,7 @@ from homeassistant.helpers.service import (
 )
 from homeassistant.helpers.typing import VolDictType, VolSchemaType
 
-from .const import (
-    DOMAIN,
-    MFG_CLUSTER_ID_START,
-    RESPONSE,
-    ZHAService,
-    ZHAServiceArgument,
-)
+from .const import DOMAIN, RESPONSE, ZHAService, ZHAServiceArgument
 from .helpers import (
     IEEE_SCHEMA,
     SERVICE_PERMIT_PARAMS,
@@ -347,8 +341,6 @@ async def _issue_zigbee_cluster_command(service: ServiceCall) -> None:
         ZHAServiceArgument.MANUFACTURER, ZIGPY_UNDEFINED
     )
     zha_device = _get_zigbee_device(zha_gateway, ieee)
-    if cluster_id >= MFG_CLUSTER_ID_START and manufacturer is None:
-        manufacturer = zha_device.manufacturer_code
 
     async with convert_zha_error_to_ha_error():
         await zha_device.issue_cluster_command(
@@ -396,8 +388,6 @@ async def _issue_zigbee_group_command(service: ServiceCall) -> None:
         ZHAServiceArgument.MANUFACTURER, ZIGPY_UNDEFINED
     )
     group = _get_group(zha_gateway, group_id)
-    if cluster_id >= MFG_CLUSTER_ID_START and manufacturer is None:
-        _LOGGER.error("Missing manufacturer attribute for cluster: %d", cluster_id)
     cluster = group.endpoint[cluster_id]
     async with convert_zha_error_to_ha_error():
         response = await cluster.command(

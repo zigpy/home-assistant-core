@@ -1,7 +1,6 @@
 """Support for ZHA AnalogOutput cluster."""
 
 import functools
-import logging
 from typing import Any, override
 
 from homeassistant.components.number import NumberDeviceClass, NumberMode, RestoreNumber
@@ -19,8 +18,6 @@ from .helpers import (
     convert_zha_error_to_ha_error,
     get_zha_data,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(

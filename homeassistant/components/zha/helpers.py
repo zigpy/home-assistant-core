@@ -47,7 +47,6 @@ from zha.application.gateway import (
     ConnectionLostEvent,
     DeviceFullInitEvent,
     DeviceJoinedEvent,
-    DeviceLeftEvent,
     DeviceRemovedEvent,
     Gateway,
     GroupEvent,
@@ -180,27 +179,20 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-DEBUG_COMP_BELLOWS = "bellows"
-DEBUG_COMP_ZHA = "homeassistant.components.zha"
-DEBUG_LIB_ZHA = "zha"
-DEBUG_COMP_ZIGPY = "zigpy"
-DEBUG_COMP_ZIGPY_ZNP = "zigpy_znp"
-DEBUG_COMP_ZIGPY_DECONZ = "zigpy_deconz"
-DEBUG_COMP_ZIGPY_XBEE = "zigpy_xbee"
-DEBUG_COMP_ZIGPY_ZIGATE = "zigpy_zigate"
-DEBUG_LEVEL_CURRENT = "current"
-DEBUG_LEVEL_ORIGINAL = "original"
-DEBUG_LEVELS = {
-    DEBUG_COMP_BELLOWS: logging.DEBUG,
-    DEBUG_COMP_ZHA: logging.DEBUG,
-    DEBUG_COMP_ZIGPY: logging.DEBUG,
-    DEBUG_COMP_ZIGPY_ZNP: logging.DEBUG,
-    DEBUG_COMP_ZIGPY_DECONZ: logging.DEBUG,
-    DEBUG_COMP_ZIGPY_XBEE: logging.DEBUG,
-    DEBUG_COMP_ZIGPY_ZIGATE: logging.DEBUG,
-    DEBUG_LIB_ZHA: logging.DEBUG,
-}
-DEBUG_RELAY_LOGGERS = [DEBUG_COMP_ZHA, DEBUG_COMP_ZIGPY, DEBUG_LIB_ZHA]
+DEBUG_LEVELS = dict.fromkeys(
+    (
+        "bellows",
+        "homeassistant.components.zha",
+        "zha",
+        "zigpy",
+        "zigpy_deconz",
+        "zigpy_xbee",
+        "zigpy_zigate",
+        "zigpy_znp",
+    ),
+    logging.DEBUG,
+)
+DEBUG_RELAY_LOGGERS = ["homeassistant.components.zha", "zigpy", "zha"]
 ZHA_GW_MSG_LOG_ENTRY = "log_entry"
 ZHA_GW_MSG_LOG_OUTPUT = "log_output"
 SIGNAL_REMOVE_ENTITIES = "zha_remove_entities"
@@ -730,11 +722,7 @@ class ZHAGatewayProxy(EventBase):
         self._ha_entity_refs: collections.defaultdict[
             EntityRef, list[EntityReference]
         ] = collections.defaultdict(list)
-        self._log_levels: dict[str, dict[str, int]] = {
-            DEBUG_LEVEL_ORIGINAL: async_capture_log_levels(),
-            DEBUG_LEVEL_CURRENT: async_capture_log_levels(),
-        }
-        self.debug_enabled: bool = False
+        self._original_log_levels: dict[str, int] = {}
 
         log_relay_handler: LogRelayHandler = LogRelayHandler(hass, self)
         log_simple_queue: queue.SimpleQueue[logging.Handler] = queue.SimpleQueue()
@@ -897,10 +885,6 @@ class ZHAGatewayProxy(EventBase):
                 )
 
     @callback
-    def handle_device_left(self, event: DeviceLeftEvent) -> None:
-        """Handle a device left event."""
-
-    @callback
     def handle_raw_device_initialized(self, event: RawDeviceInitializedEvent) -> None:
         """Handle a raw device initialized event."""
         manuf = event.device_info.manufacturer
@@ -998,9 +982,8 @@ class ZHAGatewayProxy(EventBase):
         # Only the first of overlapping sessions captures the levels to restore,
         # later ones would capture the debug levels set by the first
         if self._log_queue_handler_count == 0:
-            self._log_levels[DEBUG_LEVEL_ORIGINAL] = async_capture_log_levels()
+            self._original_log_levels = async_capture_log_levels()
         async_set_logger_levels(DEBUG_LEVELS)
-        self._log_levels[DEBUG_LEVEL_CURRENT] = async_capture_log_levels()
 
         if filterer:
             self._log_queue_handler.addFilter(filterer)
@@ -1014,8 +997,6 @@ class ZHAGatewayProxy(EventBase):
         for logger_name in DEBUG_RELAY_LOGGERS:
             logging.getLogger(logger_name).addHandler(self._log_queue_handler)
 
-        self.debug_enabled = True
-
     @callback
     def async_disable_debug_mode(self, filterer: _LogFilterType | None = None) -> None:
         """Disable debug mode for ZHA."""
@@ -1028,15 +1009,12 @@ class ZHAGatewayProxy(EventBase):
         if self._log_queue_handler_count > 0:
             return
 
-        async_set_logger_levels(self._log_levels[DEBUG_LEVEL_ORIGINAL])
-        self._log_levels[DEBUG_LEVEL_CURRENT] = async_capture_log_levels()
+        async_set_logger_levels(self._original_log_levels)
         for logger_name in DEBUG_RELAY_LOGGERS:
             logging.getLogger(logger_name).removeHandler(self._log_queue_handler)
 
         if self._log_queue_handler.listener:
             self._log_queue_handler.listener.stop()
-
-        self.debug_enabled = False
 
     async def shutdown(self) -> None:
         """Shutdown the gateway proxy."""
@@ -1440,37 +1418,14 @@ class ZHAGatewayProxy(EventBase):
 @callback
 def async_capture_log_levels() -> dict[str, int]:
     """Capture current logger levels for ZHA."""
-    return {
-        DEBUG_COMP_BELLOWS: logging.getLogger(DEBUG_COMP_BELLOWS).getEffectiveLevel(),
-        DEBUG_COMP_ZHA: logging.getLogger(DEBUG_COMP_ZHA).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY: logging.getLogger(DEBUG_COMP_ZIGPY).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZNP: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZNP
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_DECONZ: logging.getLogger(
-            DEBUG_COMP_ZIGPY_DECONZ
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_XBEE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_XBEE
-        ).getEffectiveLevel(),
-        DEBUG_COMP_ZIGPY_ZIGATE: logging.getLogger(
-            DEBUG_COMP_ZIGPY_ZIGATE
-        ).getEffectiveLevel(),
-        DEBUG_LIB_ZHA: logging.getLogger(DEBUG_LIB_ZHA).getEffectiveLevel(),
-    }
+    return {name: logging.getLogger(name).getEffectiveLevel() for name in DEBUG_LEVELS}
 
 
 @callback
 def async_set_logger_levels(levels: dict[str, int]) -> None:
     """Set logger levels for ZHA."""
-    logging.getLogger(DEBUG_COMP_BELLOWS).setLevel(levels[DEBUG_COMP_BELLOWS])
-    logging.getLogger(DEBUG_COMP_ZHA).setLevel(levels[DEBUG_COMP_ZHA])
-    logging.getLogger(DEBUG_COMP_ZIGPY).setLevel(levels[DEBUG_COMP_ZIGPY])
-    logging.getLogger(DEBUG_COMP_ZIGPY_ZNP).setLevel(levels[DEBUG_COMP_ZIGPY_ZNP])
-    logging.getLogger(DEBUG_COMP_ZIGPY_DECONZ).setLevel(levels[DEBUG_COMP_ZIGPY_DECONZ])
-    logging.getLogger(DEBUG_COMP_ZIGPY_XBEE).setLevel(levels[DEBUG_COMP_ZIGPY_XBEE])
-    logging.getLogger(DEBUG_COMP_ZIGPY_ZIGATE).setLevel(levels[DEBUG_COMP_ZIGPY_ZIGATE])
-    logging.getLogger(DEBUG_LIB_ZHA).setLevel(levels[DEBUG_LIB_ZHA])
+    for name, level in levels.items():
+        logging.getLogger(name).setLevel(level)
 
 
 class LogRelayHandler(logging.Handler):
@@ -1684,45 +1639,6 @@ def schema_type_to_vol(field_type: Any) -> Any:
             probatio.Range(field_type.min_value, field_type.max_value),
         )
     return str
-
-
-def convert_to_zcl_values(
-    fields: dict[str, Any], schema: CommandSchema
-) -> dict[str, Any]:
-    """Convert user input to ZCL values."""
-    converted_fields: dict[str, Any] = {}
-    for field in schema.fields:
-        if field.name not in fields:
-            continue
-        value = fields[field.name]
-        if issubclass(field.type, enum.Flag) and isinstance(value, list):
-            # Zigpy internal bitmap types are int subclasses as well
-            assert issubclass(field.type, int)
-            new_value = 0
-
-            for flag in value:
-                if isinstance(flag, str):
-                    new_value |= field.type[flag.replace(" ", "_")]
-                else:
-                    new_value |= flag
-
-            value = field.type(new_value)
-        elif issubclass(field.type, enum.Enum):
-            value = (
-                field.type[value.replace(" ", "_")]
-                if isinstance(value, str)
-                else field.type(value)
-            )
-        else:
-            value = field.type(value)
-        _LOGGER.debug(
-            "Converted ZCL schema field(%s) value from: %s to: %s",
-            field.name,
-            fields[field.name],
-            value,
-        )
-        converted_fields[field.name] = value
-    return converted_fields
 
 
 def async_cluster_exists(hass: HomeAssistant, cluster_id, skip_coordinator=True):

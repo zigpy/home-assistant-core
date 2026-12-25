@@ -119,10 +119,6 @@ PLATFORMS = (
 )
 
 
-# Zigbee definitions
-CENTICELSIUS = "C-100"
-
-# Internal definitions
 _LOGGER = logging.getLogger(__name__)
 
 __all__ = [

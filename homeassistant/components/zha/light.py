@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 import functools
-import logging
 from typing import Any, override
 
 from zha.application.platforms.light.const import (
@@ -44,8 +43,6 @@ HA_TO_ZHA_COLOR_MODE = {v: k for k, v in ZHA_TO_HA_COLOR_MODE.items()}
 
 OFF_BRIGHTNESS = "off_brightness"
 OFF_WITH_TRANSITION = "off_with_transition"
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
