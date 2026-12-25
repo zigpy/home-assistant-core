@@ -330,14 +330,19 @@ async def test_device_info_area(
     assert zha_device_proxy.zha_device_info["area_id"] == area.id
 
 
-async def test_get_zha_config(zha_client) -> None:
+async def test_get_zha_config(config_entry: MockConfigEntry, zha_client) -> None:
     """Test getting ZHA custom configuration."""
+    options = deepcopy(dict(config_entry.options))
+
     await zha_client.send_json({ID: 5, TYPE: "zha/configuration"})
 
     msg = await zha_client.receive_json()
 
     configuration = msg["result"]
     assert configuration == BASE_CUSTOM_CONFIGURATION
+
+    # The defaults are only added to the response
+    assert config_entry.options == options
 
 
 async def test_get_zha_config_with_alarm(

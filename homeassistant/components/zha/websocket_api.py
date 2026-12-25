@@ -1059,8 +1059,9 @@ async def websocket_get_configuration(
         data["schemas"][section] = to_field_list(
             schema, custom_serializer=custom_serializer
         )
-        data["data"][section] = config_entry.options.get(CUSTOM_CONFIGURATION, {}).get(
-            section, {}
+        # Copied, as the defaults added below must not end up in the config entry
+        data["data"][section] = dict(
+            config_entry.options.get(CUSTOM_CONFIGURATION, {}).get(section, {})
         )
 
         # send default values for unconfigured options
