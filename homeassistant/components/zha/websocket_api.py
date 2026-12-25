@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import probatio
 from zha.application.const import (
@@ -25,12 +25,11 @@ from zha.application.gateway import Gateway
 from zha.application.helpers import async_is_bindable_target, get_matched_clusters
 from zha.application.platforms import ZclPlatformEntity
 from zha.exceptions import ZHAException
-from zha.zigbee.device import BaseDevice, ZigbeeDevice
+from zha.zigbee.device import BaseDevice, ClusterBinding, ZigbeeDevice
 from zha.zigbee.group import GroupMemberReference
 import zigpy.backups
 from zigpy.config import CONF_DEVICE
-from zigpy.config.validators import cv_boolean
-from zigpy.types.named import EUI64, KeyData
+from zigpy.types.named import EUI64
 from zigpy.typing import (
     UNDEFINED as ZIGPY_UNDEFINED,
     UndefinedType as ZigpyUndefinedType,
@@ -51,9 +50,6 @@ from .api import (
     async_get_radio_type,
 )
 from .const import (
-    ATTR_DURATION,
-    ATTR_INSTALL_CODE,
-    ATTR_QR_CODE,
     ATTR_SOURCE_IEEE,
     CUSTOM_CONFIGURATION,
     EZSP_OVERWRITE_EUI64,
@@ -73,6 +69,7 @@ from .helpers import (
     EntityReference,
     ZHAGatewayProxy,
     async_cluster_exists,
+    async_permit_joining,
     cluster_command_schema_to_vol_schema,
     convert_zha_error_to_ha_error,
     get_config_entry,
@@ -104,15 +101,6 @@ ZHA_CONFIG_SCHEMAS = {
     ZHA_OPTIONS: CONF_ZHA_OPTIONS_SCHEMA,
     ZHA_ALARM_OPTIONS: CONF_ZHA_ALARM_SCHEMA,
 }
-
-
-class ClusterBinding(NamedTuple):
-    """Describes a cluster binding."""
-
-    name: str
-    type: str
-    id: int
-    endpoint_id: int
 
 
 def _cv_group_member(value: dict[str, Any]) -> GroupMemberReference:
@@ -179,8 +167,6 @@ async def websocket_permit_devices(
 ) -> None:
     """Permit ZHA zigbee devices."""
     zha_gateway_proxy = get_zha_gateway_proxy(hass)
-    duration: int = msg[ATTR_DURATION]
-    ieee: EUI64 | None = msg.get(ATTR_IEEE)
 
     async def forward_messages(data):
         """Forward events to websocket."""
@@ -198,27 +184,7 @@ async def websocket_permit_devices(
 
     connection.subscriptions[msg["id"]] = async_cleanup
     zha_gateway_proxy.async_enable_debug_mode()
-    src_ieee: EUI64
-    link_key: KeyData
-    application_controller = zha_gateway_proxy.gateway.application_controller
-    if ATTR_SOURCE_IEEE in msg:
-        src_ieee = msg[ATTR_SOURCE_IEEE]
-        link_key = msg[ATTR_INSTALL_CODE]
-        _LOGGER.debug("Allowing join for %s device with link key", src_ieee)
-        async with convert_zha_error_to_ha_error():
-            await application_controller.permit_with_link_key(
-                time_s=duration, node=src_ieee, link_key=link_key
-            )
-    elif ATTR_QR_CODE in msg:
-        src_ieee, link_key = msg[ATTR_QR_CODE]
-        _LOGGER.debug("Allowing join for %s device with link key", src_ieee)
-        async with convert_zha_error_to_ha_error():
-            await application_controller.permit_with_link_key(
-                time_s=duration, node=src_ieee, link_key=link_key
-            )
-    else:
-        async with convert_zha_error_to_ha_error():
-            await application_controller.permit(time_s=duration, node=ieee)
+    await async_permit_joining(zha_gateway_proxy.gateway, msg)
     connection.send_result(msg[ID])
 
 
@@ -237,19 +203,15 @@ async def websocket_get_devices(
 
 
 @callback
-def _get_entity_name(zha_gateway: Gateway, entity_ref: EntityReference) -> str | None:
-    entity_registry = er.async_get(zha_gateway.hass)
+def _get_entity_names(
+    entity_registry: er.EntityRegistry, entity_ref: EntityReference
+) -> dict[str, str | None]:
+    """Return the custom and the original name of an entity."""
     entry = entity_registry.async_get(entity_ref.ha_entity_id)
-    return entry.name if entry else None
-
-
-@callback
-def _get_entity_original_name(
-    zha_gateway: Gateway, entity_ref: EntityReference
-) -> str | None:
-    entity_registry = er.async_get(zha_gateway.hass)
-    entry = entity_registry.async_get(entity_ref.ha_entity_id)
-    return entry.original_name if entry else None
+    return {
+        "name": entry.name if entry else None,
+        "original_name": entry.original_name if entry else None,
+    }
 
 
 @websocket_api.require_admin
@@ -260,6 +222,7 @@ async def websocket_get_groupable_devices(
 ) -> None:
     """Get ZHA devices that can be grouped."""
     zha_gateway_proxy = get_zha_gateway_proxy(hass)
+    entity_registry = er.async_get(hass)
 
     devices = [
         device
@@ -274,12 +237,7 @@ async def websocket_get_groupable_devices(
             {
                 "endpoint_id": ep_id,
                 "entities": [
-                    {
-                        "name": _get_entity_name(zha_gateway_proxy, entity_ref),
-                        "original_name": _get_entity_original_name(
-                            zha_gateway_proxy, entity_ref
-                        ),
-                    }
+                    _get_entity_names(entity_registry, entity_ref)
                     for entity_ref in entity_refs
                     if isinstance(
                         entity := entity_ref.entity_data.entity, ZclPlatformEntity
@@ -322,10 +280,8 @@ async def websocket_get_device(
     ieee: EUI64 = msg[ATTR_IEEE]
 
     if not (zha_device := zha_gateway_proxy.device_proxies.get(ieee)):
-        connection.send_message(
-            websocket_api.error_message(
-                msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Device not found"
-            )
+        connection.send_error(
+            msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Device not found"
         )
         return
 
@@ -349,10 +305,8 @@ async def websocket_get_group(
     group_id: int = msg[GROUP_ID]
 
     if not (zha_group := zha_gateway_proxy.group_proxies.get(group_id)):
-        connection.send_message(
-            websocket_api.error_message(
-                msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
-            )
+        connection.send_error(
+            msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
         )
         return
 
@@ -443,10 +397,8 @@ async def websocket_add_group_members(
     members: list[GroupMemberReference] = msg[ATTR_MEMBERS]
 
     if not (zha_group := zha_gateway.groups.get(group_id)):
-        connection.send_message(
-            websocket_api.error_message(
-                msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
-            )
+        connection.send_error(
+            msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
         )
         return
 
@@ -477,10 +429,8 @@ async def websocket_remove_group_members(
     members: list[GroupMemberReference] = msg[ATTR_MEMBERS]
 
     if not (zha_group := zha_gateway.groups.get(group_id)):
-        connection.send_message(
-            websocket_api.error_message(
-                msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
-            )
+        connection.send_error(
+            msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Group not found"
         )
         return
 
@@ -506,10 +456,8 @@ async def websocket_reconfigure_node(
     ieee: EUI64 = msg[ATTR_IEEE]
 
     if zha_gateway.get_device(ieee) is None:
-        connection.send_message(
-            websocket_api.error_message(
-                msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Device not found"
-            )
+        connection.send_error(
+            msg[ID], websocket_api.ERR_NOT_FOUND, "ZHA Device not found"
         )
         return
 
@@ -563,29 +511,21 @@ async def websocket_device_clusters(
     zha_gateway = get_zha_gateway(hass)
     ieee: EUI64 = msg[ATTR_IEEE]
     zha_device = zha_gateway.get_device(ieee)
-    response_clusters = []
+    response_clusters: list[dict[str, Any]] = []
     # Green Power devices have no clusters
     if isinstance(zha_device, ZigbeeDevice):
         clusters_by_endpoint = zha_device.async_get_clusters()
         for ep_id, clusters in clusters_by_endpoint.items():
-            for c_id, cluster in clusters[CLUSTER_TYPE_IN].items():
-                response_clusters.append(
-                    {
-                        TYPE: CLUSTER_TYPE_IN,
-                        ID: c_id,
-                        ATTR_NAME: cluster.__class__.__name__,
-                        "endpoint_id": ep_id,
-                    }
-                )
-            for c_id, cluster in clusters[CLUSTER_TYPE_OUT].items():
-                response_clusters.append(
-                    {
-                        TYPE: CLUSTER_TYPE_OUT,
-                        ID: c_id,
-                        ATTR_NAME: cluster.__class__.__name__,
-                        "endpoint_id": ep_id,
-                    }
-                )
+            response_clusters.extend(
+                {
+                    TYPE: cluster_type,
+                    ID: c_id,
+                    ATTR_NAME: cluster.__class__.__name__,
+                    "endpoint_id": ep_id,
+                }
+                for cluster_type in (CLUSTER_TYPE_IN, CLUSTER_TYPE_OUT)
+                for c_id, cluster in clusters[cluster_type].items()
+            )
 
     connection.send_result(msg[ID], response_clusters)
 
@@ -651,8 +591,6 @@ async def websocket_device_cluster_commands(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Return a list of cluster commands."""
-    from probatio import to_field_list  # noqa: PLC0415
-
     zha_gateway = get_zha_gateway(hass)
     ieee: EUI64 = msg[ATTR_IEEE]
     endpoint_id: int = msg[ATTR_ENDPOINT_ID]
@@ -668,30 +606,22 @@ async def websocket_device_cluster_commands(
         )
 
         if commands is not None:
-            for cmd_id, cmd in commands[CLUSTER_COMMANDS_CLIENT].items():
-                cluster_commands.append(
-                    {
-                        TYPE: CLIENT,
-                        ID: cmd_id,
-                        ATTR_NAME: cmd.name,
-                        "schema": to_field_list(
-                            cluster_command_schema_to_vol_schema(cmd.schema),
-                            custom_serializer=cv.custom_serializer,
-                        ),
-                    }
+            cluster_commands.extend(
+                {
+                    TYPE: command_type,
+                    ID: cmd_id,
+                    ATTR_NAME: cmd.name,
+                    "schema": probatio.to_field_list(
+                        cluster_command_schema_to_vol_schema(cmd.schema),
+                        custom_serializer=cv.custom_serializer,
+                    ),
+                }
+                for command_type, cluster_command_type in (
+                    (CLIENT, CLUSTER_COMMANDS_CLIENT),
+                    (CLUSTER_COMMAND_SERVER, CLUSTER_COMMANDS_SERVER),
                 )
-            for cmd_id, cmd in commands[CLUSTER_COMMANDS_SERVER].items():
-                cluster_commands.append(
-                    {
-                        TYPE: CLUSTER_COMMAND_SERVER,
-                        ID: cmd_id,
-                        ATTR_NAME: cmd.name,
-                        "schema": to_field_list(
-                            cluster_command_schema_to_vol_schema(cmd.schema),
-                            custom_serializer=cv.custom_serializer,
-                        ),
-                    }
-                )
+                for cmd_id, cmd in commands[cluster_command_type].items()
+            )
     _LOGGER.debug(
         "Requested commands for: %s: %s, %s: '%s', %s: %s, %s: %s",
         ATTR_CLUSTER_ID,
@@ -1039,16 +969,6 @@ async def websocket_get_configuration(
 ) -> None:
     """Get ZHA configuration."""
     config_entry: ConfigEntry = get_config_entry(hass)
-    from probatio import to_field_list  # noqa: PLC0415
-
-    def custom_serializer(schema: Any) -> Any:
-        """Serialize additional types for the field-list serializer."""
-        if schema is cv_boolean:
-            return {"type": "bool"}
-        if schema is probatio.Schema:
-            return to_field_list(schema, custom_serializer=custom_serializer)
-
-        return cv.custom_serializer(schema)
 
     data: dict[str, dict[str, Any]] = {"schemas": {}, "data": {}}
     for section, schema in ZHA_CONFIG_SCHEMAS.items():
@@ -1056,8 +976,8 @@ async def websocket_get_configuration(
             hass, IasAce.cluster_id
         ):
             continue
-        data["schemas"][section] = to_field_list(
-            schema, custom_serializer=custom_serializer
+        data["schemas"][section] = probatio.to_field_list(
+            schema, custom_serializer=cv.custom_serializer
         )
         data["data"][section] = config_entry.options.get(CUSTOM_CONFIGURATION, {}).get(
             section, {}

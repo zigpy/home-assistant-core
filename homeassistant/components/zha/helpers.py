@@ -1961,3 +1961,29 @@ SERVICE_PERMIT_PARAMS: VolDictType = {
         cv.string, qr_to_install_code
     ),
 }
+
+
+async def async_permit_joining(gateway: Gateway, params: Mapping[str, Any]) -> None:
+    """Allow devices to join the network, `params` follow `SERVICE_PERMIT_PARAMS`."""
+    app = gateway.application_controller
+    duration: int = params[ATTR_DURATION]
+    ieee: EUI64 | None = params.get(ATTR_IEEE)
+
+    async with convert_zha_error_to_ha_error():
+        if ATTR_SOURCE_IEEE in params or ATTR_QR_CODE in params:
+            src_ieee, link_key = (
+                (params[ATTR_SOURCE_IEEE], params[ATTR_INSTALL_CODE])
+                if ATTR_SOURCE_IEEE in params
+                else params[ATTR_QR_CODE]
+            )
+            _LOGGER.info("Allowing join for %s device with link key", src_ieee)
+            await app.permit_with_link_key(
+                time_s=duration, node=src_ieee, link_key=link_key
+            )
+            return
+
+        if ieee:
+            _LOGGER.info("Permitting joins for %ss on %s device", duration, ieee)
+        else:
+            _LOGGER.info("Permitting joins for %ss", duration)
+        await app.permit(time_s=duration, node=ieee)

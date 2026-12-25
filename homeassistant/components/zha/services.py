@@ -27,7 +27,7 @@ from zha.application.platforms.siren import (
 )
 from zha.zigbee.device import BaseDevice, ZigbeeDevice
 from zha.zigbee.group import Group
-from zigpy.types.named import EUI64, KeyData
+from zigpy.types.named import EUI64
 from zigpy.typing import (
     UNDEFINED as ZIGPY_UNDEFINED,
     UndefinedType as ZigpyUndefinedType,
@@ -54,6 +54,7 @@ from .const import (
 from .helpers import (
     IEEE_SCHEMA,
     SERVICE_PERMIT_PARAMS,
+    async_permit_joining,
     convert_zha_error_to_ha_error,
     get_zha_data,
 )
@@ -246,36 +247,7 @@ def _get_group(zha_gateway: Gateway, group_id: int) -> Group:
 
 async def _permit(service: ServiceCall) -> None:
     """Allow devices to join this network."""
-    application_controller = _get_gateway(service).application_controller
-    duration: int = service.data[ZHAServiceArgument.DURATION]
-    ieee: EUI64 | None = service.data.get(ZHAServiceArgument.IEEE)
-    src_ieee: EUI64
-    link_key: KeyData
-    if ZHAServiceArgument.SOURCE_IEEE in service.data:
-        src_ieee = service.data[ZHAServiceArgument.SOURCE_IEEE]
-        link_key = service.data[ZHAServiceArgument.INSTALL_CODE]
-        _LOGGER.info("Allowing join for %s device with link key", src_ieee)
-        async with convert_zha_error_to_ha_error():
-            await application_controller.permit_with_link_key(
-                time_s=duration, node=src_ieee, link_key=link_key
-            )
-        return
-
-    if ZHAServiceArgument.QR_CODE in service.data:
-        src_ieee, link_key = service.data[ZHAServiceArgument.QR_CODE]
-        _LOGGER.info("Allowing join for %s device with link key", src_ieee)
-        async with convert_zha_error_to_ha_error():
-            await application_controller.permit_with_link_key(
-                time_s=duration, node=src_ieee, link_key=link_key
-            )
-        return
-
-    if ieee:
-        _LOGGER.info("Permitting joins for %ss on %s device", duration, ieee)
-    else:
-        _LOGGER.info("Permitting joins for %ss", duration)
-    async with convert_zha_error_to_ha_error():
-        await application_controller.permit(time_s=duration, node=ieee)
+    await async_permit_joining(_get_gateway(service), service.data)
 
 
 async def _remove(service: ServiceCall) -> None:
