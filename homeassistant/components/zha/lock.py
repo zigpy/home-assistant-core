@@ -1,22 +1,15 @@
 """Locks on Zigbee Home Automation networks."""
 
-import functools
 from typing import Any, override
 
 from homeassistant.components.lock import LockEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import ZHAEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    convert_zha_error_to_ha_error,
-    get_zha_data,
-)
+from .helpers import async_setup_zha_platform, convert_zha_error_to_ha_error
 
 
 async def async_setup_entry(
@@ -25,17 +18,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation Door Lock from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.LOCK]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities, async_add_entities, ZhaDoorLock, entities_to_create
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.LOCK, ZhaDoorLock
     )
-    config_entry.async_on_unload(unsub)
 
 
 class ZhaDoorLock(ZHAEntity, LockEntity):

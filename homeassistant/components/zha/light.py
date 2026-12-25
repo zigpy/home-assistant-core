@@ -1,13 +1,9 @@
 """Lights on Zigbee Home Automation networks."""
 
 from collections.abc import Mapping
-import functools
 from typing import Any, override
 
-from zha.application.platforms.light.const import (
-    ColorMode as ZhaColorMode,
-    LightEntityFeature as ZhaLightEntityFeature,
-)
+from zha.application.platforms.light.const import ColorMode as ZhaColorMode
 
 from homeassistant.components.light import (
     ColorMode,
@@ -19,17 +15,11 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, Platform
 from homeassistant.core import HomeAssistant, State, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
 from .entity import ZHASupportedFeaturesEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    convert_zha_error_to_ha_error,
-    get_zha_data,
-)
+from .helpers import async_setup_zha_platform, convert_zha_error_to_ha_error
 
 ZHA_TO_HA_COLOR_MODE = {
     ZhaColorMode.UNKNOWN: ColorMode.UNKNOWN,
@@ -51,39 +41,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation light from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.LIGHT]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities, async_add_entities, Light, entities_to_create
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.LIGHT, Light
     )
-    config_entry.async_on_unload(unsub)
 
 
 class Light(LightEntity, ZHASupportedFeaturesEntity):
     """Representation of a ZHA or ZLL light."""
 
-    @staticmethod
-    @functools.cache
-    @override
-    def _convert_supported_features(
-        zha_features: ZhaLightEntityFeature,
-    ) -> LightEntityFeature:
-        """Convert ZHA light features to HA light features."""
-        features = LightEntityFeature(0)
-
-        if ZhaLightEntityFeature.EFFECT in zha_features:
-            features |= LightEntityFeature.EFFECT
-        if ZhaLightEntityFeature.FLASH in zha_features:
-            features |= LightEntityFeature.FLASH
-        if ZhaLightEntityFeature.TRANSITION in zha_features:
-            features |= LightEntityFeature.TRANSITION
-
-        return features
+    _supported_features_type = LightEntityFeature
 
     @override
     def _update_capability_attrs(self) -> None:

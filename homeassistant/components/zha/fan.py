@@ -1,24 +1,15 @@
 """Fans on Zigbee Home Automation networks."""
 
-import functools
 from typing import Any, override
-
-from zha.application.platforms.fan.const import FanEntityFeature as ZHAFanEntityFeature
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import ZHASupportedFeaturesEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    convert_zha_error_to_ha_error,
-    get_zha_data,
-)
+from .helpers import async_setup_zha_platform, convert_zha_error_to_ha_error
 
 
 async def async_setup_entry(
@@ -27,47 +18,16 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation fan from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.FAN]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities, async_add_entities, ZhaFan, entities_to_create
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.FAN, ZhaFan
     )
-    config_entry.async_on_unload(unsub)
 
 
 class ZhaFan(FanEntity, ZHASupportedFeaturesEntity):
     """Representation of a ZHA fan."""
 
+    _supported_features_type = FanEntityFeature
     _attr_translation_key: str = "fan"
-
-    @staticmethod
-    @functools.cache
-    @override
-    def _convert_supported_features(
-        zha_features: ZHAFanEntityFeature,
-    ) -> FanEntityFeature:
-        """Convert ZHA fan features to HA fan features."""
-        features = FanEntityFeature(0)
-
-        if ZHAFanEntityFeature.DIRECTION in zha_features:
-            features |= FanEntityFeature.DIRECTION
-        if ZHAFanEntityFeature.OSCILLATE in zha_features:
-            features |= FanEntityFeature.OSCILLATE
-        if ZHAFanEntityFeature.PRESET_MODE in zha_features:
-            features |= FanEntityFeature.PRESET_MODE
-        if ZHAFanEntityFeature.SET_SPEED in zha_features:
-            features |= FanEntityFeature.SET_SPEED
-        if ZHAFanEntityFeature.TURN_ON in zha_features:
-            features |= FanEntityFeature.TURN_ON
-        if ZHAFanEntityFeature.TURN_OFF in zha_features:
-            features |= FanEntityFeature.TURN_OFF
-
-        return features
 
     @property
     @override

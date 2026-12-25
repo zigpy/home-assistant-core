@@ -1,6 +1,5 @@
 """Alarm control panels on Zigbee Home Automation networks."""
 
-import functools
 from typing import override
 
 from zha.application.platforms.alarm_control_panel.const import (
@@ -17,16 +16,10 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .entity import ZHASupportedFeaturesEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    convert_zha_error_to_ha_error,
-    get_zha_data,
-)
+from .entity import ZHAEntity, convert_supported_features
+from .helpers import async_setup_zha_platform, convert_zha_error_to_ha_error
 
 ZHA_STATE_TO_ALARM_STATE_MAP = {
     ZHAAlarmState.DISARMED.value: AlarmControlPanelState.DISARMED,
@@ -49,52 +42,29 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation alarm control panel from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.ALARM_CONTROL_PANEL]
-
-    unsub = async_dispatcher_connect(
+    async_setup_zha_platform(
         hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities,
-            async_add_entities,
-            ZHAAlarmControlPanel,
-            entities_to_create,
-        ),
+        config_entry,
+        async_add_entities,
+        Platform.ALARM_CONTROL_PANEL,
+        ZHAAlarmControlPanel,
     )
-    config_entry.async_on_unload(unsub)
 
 
-class ZHAAlarmControlPanel(ZHASupportedFeaturesEntity, AlarmControlPanelEntity):
+class ZHAAlarmControlPanel(ZHAEntity, AlarmControlPanelEntity):
     """Entity for ZHA alarm control devices."""
 
     _attr_translation_key: str = "alarm_control_panel"
     _attr_code_format = CodeFormat.TEXT
 
-    @staticmethod
-    @functools.cache
     @override
-    def _convert_supported_features(
-        zha_features: int,
-    ) -> AlarmControlPanelEntityFeature:
-        """Convert ZHA alarm control panel features to HA ones."""
-        zha_flags = ZHAAlarmControlPanelEntityFeature(zha_features)
-        features = AlarmControlPanelEntityFeature(0)
-
-        if ZHAAlarmControlPanelEntityFeature.ARM_HOME in zha_flags:
-            features |= AlarmControlPanelEntityFeature.ARM_HOME
-        if ZHAAlarmControlPanelEntityFeature.ARM_AWAY in zha_flags:
-            features |= AlarmControlPanelEntityFeature.ARM_AWAY
-        if ZHAAlarmControlPanelEntityFeature.ARM_NIGHT in zha_flags:
-            features |= AlarmControlPanelEntityFeature.ARM_NIGHT
-        if ZHAAlarmControlPanelEntityFeature.TRIGGER in zha_flags:
-            features |= AlarmControlPanelEntityFeature.TRIGGER
-        if ZHAAlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS in zha_flags:
-            features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
-        if ZHAAlarmControlPanelEntityFeature.ARM_VACATION in zha_flags:
-            features |= AlarmControlPanelEntityFeature.ARM_VACATION
-
-        return features
+    def _update_capability_attrs(self) -> None:
+        """Re-derive capability attributes from the cached state."""
+        # The state of the ZHA library's alarm control panel has them as an integer
+        self._attr_supported_features = convert_supported_features(
+            ZHAAlarmControlPanelEntityFeature(self._zha_state.supported_features),
+            AlarmControlPanelEntityFeature,
+        )
 
     @property
     @override

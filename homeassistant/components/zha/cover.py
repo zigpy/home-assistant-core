@@ -1,12 +1,8 @@
 """Support for ZHA covers."""
 
-import functools
 from typing import Any, override
 
 from zha.application.platforms.cover import Shade as ZhaShade
-from zha.application.platforms.cover.const import (
-    CoverEntityFeature as ZHACoverEntityFeature,
-)
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -17,16 +13,10 @@ from homeassistant.components.cover import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import ZHASupportedFeaturesEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    convert_zha_error_to_ha_error,
-    get_zha_data,
-)
+from .helpers import async_setup_zha_platform, convert_zha_error_to_ha_error
 
 
 async def async_setup_entry(
@@ -35,49 +25,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation cover from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.COVER]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities, async_add_entities, ZhaCover, entities_to_create
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.COVER, ZhaCover
     )
-    config_entry.async_on_unload(unsub)
 
 
 class ZhaCover(ZHASupportedFeaturesEntity, CoverEntity):
     """Representation of a ZHA cover."""
 
-    @staticmethod
-    @functools.cache
-    @override
-    def _convert_supported_features(
-        zha_features: ZHACoverEntityFeature,
-    ) -> CoverEntityFeature:
-        """Convert ZHA cover features to HA cover features."""
-        features = CoverEntityFeature(0)
-
-        if ZHACoverEntityFeature.OPEN in zha_features:
-            features |= CoverEntityFeature.OPEN
-        if ZHACoverEntityFeature.CLOSE in zha_features:
-            features |= CoverEntityFeature.CLOSE
-        if ZHACoverEntityFeature.SET_POSITION in zha_features:
-            features |= CoverEntityFeature.SET_POSITION
-        if ZHACoverEntityFeature.STOP in zha_features:
-            features |= CoverEntityFeature.STOP
-        if ZHACoverEntityFeature.OPEN_TILT in zha_features:
-            features |= CoverEntityFeature.OPEN_TILT
-        if ZHACoverEntityFeature.CLOSE_TILT in zha_features:
-            features |= CoverEntityFeature.CLOSE_TILT
-        if ZHACoverEntityFeature.STOP_TILT in zha_features:
-            features |= CoverEntityFeature.STOP_TILT
-        if ZHACoverEntityFeature.SET_TILT_POSITION in zha_features:
-            features |= CoverEntityFeature.SET_TILT_POSITION
-
-        return features
+    _supported_features_type = CoverEntityFeature
 
     @override
     def _update_capability_attrs(self) -> None:

@@ -4,8 +4,9 @@ import asyncio
 from collections.abc import Callable
 import dataclasses
 from enum import IntFlag
-from functools import partial
+import functools
 import logging
+import operator
 from typing import Any, override
 
 from propcache.api import cached_property
@@ -185,7 +186,7 @@ class ZHAEntity(LogMixin, RestoreEntity, Entity):
             async_dispatcher_connect(
                 self.hass,
                 remove_signal,
-                partial(self.async_remove, force_remove=True),
+                functools.partial(self.async_remove, force_remove=True),
             )
         )
         self._unsubs.append(
@@ -261,17 +262,28 @@ class ZHAEntity(LogMixin, RestoreEntity, Entity):
         _LOGGER.log(level, msg, *args, **kwargs)
 
 
+@functools.cache
+def convert_supported_features[_FeatureT: IntFlag](
+    zha_features: IntFlag, feature_type: type[_FeatureT]
+) -> _FeatureT:
+    """Translate ZHA feature flags into the HA flags of the same name."""
+    names = {zha_feature.name for zha_feature in zha_features}
+    # Features only one side has are skipped
+    return functools.reduce(
+        operator.or_,
+        (feature for feature in feature_type if feature.name in names),
+        feature_type(0),
+    )
+
+
 class ZHASupportedFeaturesEntity(ZHAEntity):
     """ZHA entity whose state carries a `supported_features` flag to translate."""
+
+    _supported_features_type: type[IntFlag]
 
     @override
     def _update_capability_attrs(self) -> None:
         """Re-derive capability `_attr_*` attributes from the cached state."""
-        self._attr_supported_features = self._convert_supported_features(
-            self._zha_state.supported_features
+        self._attr_supported_features = convert_supported_features(
+            self._zha_state.supported_features, self._supported_features_type
         )
-
-    @staticmethod
-    def _convert_supported_features(zha_features: IntFlag) -> IntFlag:
-        """Translate ZHA feature flags into their HA equivalents."""
-        raise NotImplementedError

@@ -1,6 +1,5 @@
 """Support for the ZHA platform."""
 
-import functools
 from typing import override
 
 from homeassistant.components.device_tracker import ScannerEntity
@@ -8,15 +7,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import ZHAEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
-    get_zha_data,
-)
+from .helpers import async_setup_zha_platform
 
 
 async def async_setup_entry(
@@ -25,20 +19,13 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation device tracker from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.DEVICE_TRACKER]
-
-    unsub = async_dispatcher_connect(
+    async_setup_zha_platform(
         hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities,
-            async_add_entities,
-            ZHADeviceScannerEntity,
-            entities_to_create,
-        ),
+        config_entry,
+        async_add_entities,
+        Platform.DEVICE_TRACKER,
+        ZHADeviceScannerEntity,
     )
-    config_entry.async_on_unload(unsub)
 
 
 class ZHADeviceScannerEntity(ScannerEntity, ZHAEntity):

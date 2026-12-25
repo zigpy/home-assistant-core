@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import timedelta
+import importlib
 import typing
 from unittest.mock import AsyncMock, patch
 import zoneinfo
@@ -21,6 +22,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
     async_register_firmware_update_in_progress,
 )
 from homeassistant.components.usb import USBDevice
+from homeassistant.components.zha import PLATFORMS
 from homeassistant.components.zha.config_flow import ZhaConfigFlowHandler
 from homeassistant.components.zha.const import (
     CONF_BAUDRATE,
@@ -942,3 +944,10 @@ async def test_gateway_created_with_migrated_device_path(
     zha_data = mock_create_config.call_args.args[1]
 
     assert zha_data.config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == unique_path
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_no_yaml_platform_setup(platform: Platform) -> None:
+    """Test the platforms don't look like they can be set up from YAML."""
+    module = importlib.import_module(f"homeassistant.components.zha.{platform}")
+    assert not hasattr(module, "async_setup_platform")

@@ -5,12 +5,10 @@ at https://home-assistant.io/components/zha.climate/
 """
 
 from collections.abc import Mapping
-import functools
 from typing import Any, override
 
 from zha.application.platforms.climate import ThermostatState
 from zha.application.platforms.climate.const import (
-    ClimateEntityFeature as ZHAClimateEntityFeature,
     HVACAction as ZHAHVACAction,
     HVACMode as ZHAHVACMode,
 )
@@ -25,16 +23,13 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PRECISION_TENTHS, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import ZHASupportedFeaturesEntity
 from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    async_add_entities as zha_async_add_entities,
+    async_setup_zha_platform,
     convert_zha_error_to_ha_error,
     exclude_none_values,
-    get_zha_data,
 )
 
 ZHA_TO_HA_HVAC_MODE = {
@@ -64,53 +59,18 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Zigbee Home Automation sensor from config entry."""
-    zha_data = get_zha_data(hass)
-    entities_to_create = zha_data.platforms[Platform.CLIMATE]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities, async_add_entities, Thermostat, entities_to_create
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.CLIMATE, Thermostat
     )
-    config_entry.async_on_unload(unsub)
 
 
 class Thermostat(ZHASupportedFeaturesEntity, ClimateEntity):
     """Representation of a ZHA Thermostat device."""
 
+    _supported_features_type = ClimateEntityFeature
     _attr_precision = PRECISION_TENTHS
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key: str = "thermostat"
-
-    @staticmethod
-    @functools.cache
-    @override
-    def _convert_supported_features(
-        zha_features: ZHAClimateEntityFeature,
-    ) -> ClimateEntityFeature:
-        """Convert ZHA climate features to HA climate features."""
-        features = ClimateEntityFeature(0)
-
-        if ZHAClimateEntityFeature.TARGET_TEMPERATURE in zha_features:
-            features |= ClimateEntityFeature.TARGET_TEMPERATURE
-        if ZHAClimateEntityFeature.TARGET_TEMPERATURE_RANGE in zha_features:
-            features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
-        if ZHAClimateEntityFeature.TARGET_HUMIDITY in zha_features:
-            features |= ClimateEntityFeature.TARGET_HUMIDITY
-        if ZHAClimateEntityFeature.PRESET_MODE in zha_features:
-            features |= ClimateEntityFeature.PRESET_MODE
-        if ZHAClimateEntityFeature.FAN_MODE in zha_features:
-            features |= ClimateEntityFeature.FAN_MODE
-        if ZHAClimateEntityFeature.SWING_MODE in zha_features:
-            features |= ClimateEntityFeature.SWING_MODE
-        if ZHAClimateEntityFeature.TURN_OFF in zha_features:
-            features |= ClimateEntityFeature.TURN_OFF
-        if ZHAClimateEntityFeature.TURN_ON in zha_features:
-            features |= ClimateEntityFeature.TURN_ON
-
-        return features
 
     @override
     def _update_capability_attrs(self) -> None:

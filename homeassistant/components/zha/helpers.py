@@ -114,8 +114,12 @@ from homeassistant.helpers import (
     entity_registry as er,
     translation,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_send, dispatcher_send
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+    dispatcher_send,
+)
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, VolDictType
 from homeassistant.util.logging import HomeAssistantQueueHandler
 
@@ -1662,35 +1666,47 @@ def async_cluster_exists(hass: HomeAssistant, cluster_id, skip_coordinator=True)
 
 
 @callback
-def async_add_entities(
-    _async_add_entities: AddEntitiesCallback,
+def async_setup_zha_platform(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    platform: Platform,
     entity_class: Callable[[EntityData], ZHAEntity],
-    entities: list[EntityData],
-    **kwargs,
 ) -> None:
-    """Add entities helper."""
-    if not entities:
-        return
+    """Add the discovered entities of a platform whenever ZHA signals new ones."""
+    entities = get_zha_data(hass).platforms[platform]
 
-    entities_to_add: list[ZHAEntity] = []
-    for entity_data in entities:
-        try:
-            entities_to_add.append(entity_class(entity_data))
-        # broad exception to prevent a single entity from
-        # preventing an entire platform from loading.
-        # this can potentially be caused by a misbehaving
-        # device or a bad quirk. Not ideal but the
-        # alternative is adding try/catch to each entity
-        # class __init__ method with a specific exception
-        except Exception:
-            _LOGGER.exception(
-                "Error while adding entity from entity data: %s", entity_data
-            )
-    _async_add_entities(entities_to_add, update_before_add=False)
-    for entity in entities_to_add:
-        if not entity.enabled:
-            entity.entity_data.entity.disable()
-    entities.clear()
+    @callback
+    def async_add_discovered_entities() -> None:
+        """Add the entities discovered since the last call."""
+        if not entities:
+            return
+
+        entities_to_add: list[ZHAEntity] = []
+        for entity_data in entities:
+            try:
+                entities_to_add.append(entity_class(entity_data))
+            # broad exception to prevent a single entity from
+            # preventing an entire platform from loading.
+            # this can potentially be caused by a misbehaving
+            # device or a bad quirk. Not ideal but the
+            # alternative is adding try/catch to each entity
+            # class __init__ method with a specific exception
+            except Exception:
+                _LOGGER.exception(
+                    "Error while adding entity from entity data: %s", entity_data
+                )
+        async_add_entities(entities_to_add)
+        for entity in entities_to_add:
+            if not entity.enabled:
+                entity.entity_data.entity.disable()
+        entities.clear()
+
+    config_entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, SIGNAL_ADD_ENTITIES, async_add_discovered_entities
+        )
+    )
 
 
 CONF_ZHA_OPTIONS_SCHEMA = probatio.Schema(

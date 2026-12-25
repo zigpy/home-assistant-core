@@ -1,12 +1,8 @@
 """Representation of ZHA updates."""
 
-import functools
 import logging
 from typing import Any, override
 
-from zha.application.platforms.update import (
-    UpdateEntityFeature as ZHAUpdateEntityFeature,
-)
 from zha.exceptions import ZHAException
 from zigpy.application import ControllerApplication
 
@@ -20,7 +16,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -29,13 +24,7 @@ from homeassistant.helpers.update_coordinator import (
 
 from .const import DOMAIN
 from .entity import ZHASupportedFeaturesEntity
-from .helpers import (
-    SIGNAL_ADD_ENTITIES,
-    EntityData,
-    async_add_entities as zha_async_add_entities,
-    get_zha_data,
-    get_zha_gateway,
-)
+from .helpers import EntityData, async_setup_zha_platform, get_zha_data, get_zha_gateway
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,19 +52,9 @@ async def async_setup_entry(
         zha_data.update_coordinator = ZHAFirmwareUpdateCoordinator(
             hass, config_entry, get_zha_gateway(hass).application_controller
         )
-    entities_to_create = zha_data.platforms[Platform.UPDATE]
-
-    unsub = async_dispatcher_connect(
-        hass,
-        SIGNAL_ADD_ENTITIES,
-        functools.partial(
-            zha_async_add_entities,
-            async_add_entities,
-            ZHAFirmwareUpdateEntity,
-            entities_to_create,
-        ),
+    async_setup_zha_platform(
+        hass, config_entry, async_add_entities, Platform.UPDATE, ZHAFirmwareUpdateEntity
     )
-    config_entry.async_on_unload(unsub)
 
 
 class ZHAFirmwareUpdateCoordinator(DataUpdateCoordinator[None]):  # pylint: disable=home-assistant-enforce-class-module
@@ -110,30 +89,9 @@ class ZHAFirmwareUpdateEntity(
 ):
     """Representation of a ZHA firmware update entity."""
 
+    _supported_features_type = UpdateEntityFeature
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_display_precision = 2  # 40 byte chunks with ~200KB files increments by 0.02%
-
-    @staticmethod
-    @functools.cache
-    @override
-    def _convert_supported_features(
-        zha_features: ZHAUpdateEntityFeature,
-    ) -> UpdateEntityFeature:
-        """Convert ZHA update features to HA update features."""
-        features = UpdateEntityFeature(0)
-
-        if ZHAUpdateEntityFeature.INSTALL in zha_features:
-            features |= UpdateEntityFeature.INSTALL
-        if ZHAUpdateEntityFeature.SPECIFIC_VERSION in zha_features:
-            features |= UpdateEntityFeature.SPECIFIC_VERSION
-        if ZHAUpdateEntityFeature.PROGRESS in zha_features:
-            features |= UpdateEntityFeature.PROGRESS
-        if ZHAUpdateEntityFeature.BACKUP in zha_features:
-            features |= UpdateEntityFeature.BACKUP
-        if ZHAUpdateEntityFeature.RELEASE_NOTES in zha_features:
-            features |= UpdateEntityFeature.RELEASE_NOTES
-
-        return features
 
     def __init__(self, entity_data: EntityData, **kwargs: Any) -> None:
         """Initialize the ZHA siren."""
