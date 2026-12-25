@@ -14,7 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
-from zigpy.types import EUI64, NWK
+from zigpy.types import EUI64, NWK, Channels
 from zigpy.zcl.clusters import security
 
 from homeassistant.components.diagnostics import REDACTED
@@ -88,6 +88,9 @@ async def test_diagnostics_for_config_entry(
 
     diagnostics_data = await get_diagnostics_for_config_entry(
         hass, hass_client, config_entry
+    )
+    gateway.application_controller.energy_scan.assert_awaited_once_with(
+        channels=Channels.ALL_CHANNELS, duration_exp=4, count=1
     )
 
     assert diagnostics_data == snapshot(

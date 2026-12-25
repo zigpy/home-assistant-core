@@ -4,6 +4,7 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import AsyncMock, call, patch, sentinel
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 from zha.application.platforms.light.const import FLASH_EFFECTS
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
@@ -24,7 +25,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway_proxy,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 
 from .common import (
     async_shift_time,
@@ -591,3 +592,79 @@ async def test_light_exception_on_creation(
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert "Error while adding entity from entity data" in caplog.text
+
+
+async def test_light_attributes_and_restore(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> None:
+    """Test a light restores its state and passes all arguments to ZHA."""
+    entity_id = "light.fakemanufacturer_fakemodel"
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                entity_id,
+                STATE_ON,
+                {
+                    "brightness": 100,
+                    "color_mode": ColorMode.XY,
+                    "xy_color": (0.3, 0.4),
+                    "off_with_transition": True,
+                    "off_brightness": 42,
+                },
+            )
+        ],
+    )
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+    zigpy_device = zigpy_device_mock(LIGHT_COLOR)
+    cluster_color = zigpy_device.endpoints[1].light_color
+    cluster_color.PLUGGED_ATTR_READS = {
+        "color_temp_physical_min": 200,
+        "color_temp_physical_max": 500,
+        "color_capabilities": lighting.ColorCapabilities.XY_attributes
+        | lighting.ColorCapabilities.Color_temperature
+        | lighting.ColorCapabilities.Color_loop,
+    }
+    update_attribute_cache(cluster_color)
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_ON
+    assert state.attributes["brightness"] == 100
+    assert state.attributes["color_mode"] is ColorMode.XY
+    assert state.attributes["xy_color"] == (0.3, 0.4)
+    assert state.attributes["off_with_transition"] is True
+    assert state.attributes["off_brightness"] == 42
+    assert state.attributes["min_color_temp_kelvin"] == 2000
+    assert state.attributes["max_color_temp_kelvin"] == 5000
+
+    zha_light = (
+        hass.data["entity_components"]["light"].get_entity(entity_id).entity_data.entity
+    )
+    with patch.object(zha_light, "async_turn_on") as turn_on:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            "turn_on",
+            {
+                "entity_id": entity_id,
+                "transition": 3,
+                "brightness": 50,
+                "effect": "colorloop",
+                "flash": FLASH_LONG,
+                "xy_color": (0.1, 0.2),
+            },
+            blocking=True,
+        )
+    turn_on.assert_awaited_once_with(
+        transition=3,
+        brightness=50,
+        effect="colorloop",
+        flash=FLASH_LONG,
+        color_temp=None,
+        xy_color=(0.1, 0.2),
+    )

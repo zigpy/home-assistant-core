@@ -4,6 +4,7 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl.clusters import closures
@@ -24,7 +25,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway_proxy,
 )
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_component import async_update_entity
 
@@ -614,3 +615,36 @@ async def test_cover_failures(
             cluster.request.call_args[0][1]
             == closures.WindowCovering.ServerCommandDefs.stop.id
         )
+
+
+async def test_cover_restore_state(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> None:
+    """Test a cover that was moving is restored as moving."""
+    entity_id = "cover.fakemanufacturer_fakemodel"
+    mock_restore_cache(hass, [State(entity_id, CoverState.CLOSING)])
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+                SIG_EP_TYPE: zha.DeviceType.WINDOW_COVERING_DEVICE,
+                SIG_EP_INPUT: [closures.WindowCovering.cluster_id],
+                SIG_EP_OUTPUT: [],
+            }
+        },
+    )
+    cluster = zigpy_device.endpoints[1].window_covering
+    cluster.PLUGGED_ATTR_READS = {
+        WCAttrs.current_position_lift_percentage.name: 50,
+        WCAttrs.window_covering_type.name: WCT.Rollershade,
+    }
+    update_attribute_cache(cluster)
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == CoverState.CLOSING

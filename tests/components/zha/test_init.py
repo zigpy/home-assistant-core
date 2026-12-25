@@ -334,6 +334,40 @@ async def test_timezone_update(
 
 
 @pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_country_update(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test that the ZHA gateway country is updated when the HA country changes."""
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    gateway = get_zha_gateway(hass)
+    assert gateway.config.country_code is None
+
+    await hass.config.async_update(country="DE")
+    assert gateway.config.country_code == "DE"
+
+
+@pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_connection_lost_reloads(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test that ZHA is reloaded when the connection to the radio is lost."""
+    config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    gateway = get_zha_gateway(hass)
+
+    gateway.connection_lost(OSError("Radio unplugged"))
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert get_zha_gateway(hass) is not gateway
+
+
+@pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_setup_no_firmware_update_in_progress(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

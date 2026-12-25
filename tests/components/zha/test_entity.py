@@ -5,15 +5,18 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from zigpy.application import ControllerApplication
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl.clusters import general
 
 from homeassistant.components.zha.const import DOMAIN
 from homeassistant.components.zha.helpers import get_zha_gateway, get_zha_gateway_proxy
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .common import find_entity_id
 from .conftest import (
     FIXTURE_GRP_WITH_ENTITIES_ID,
     FIXTURE_GRP_WITH_ENTITIES_NAME,
@@ -144,3 +147,85 @@ async def test_group_entity_name_and_device_info(
     assert device.manufacturer == "Zigbee"
     assert device.model == "Group"
     assert device.entry_type == dr.DeviceEntryType.SERVICE
+
+
+@pytest.fixture
+def joined_switch(
+    zigpy_app_controller: ControllerApplication,
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+) -> ZigbeeDevice:
+    """Return a switch that is on the network before ZHA is set up."""
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [general.Basic.cluster_id, general.OnOff.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        },
+    )
+    zigpy_app_controller.devices[zigpy_device.ieee] = zigpy_device
+    return zigpy_device
+
+
+async def test_entity_availability(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    joined_switch: ZigbeeDevice,
+) -> None:
+    """Test entities follow the availability of their ZHA device."""
+    await setup_zha()
+    device_proxy = get_zha_gateway_proxy(hass).get_device_proxy(joined_switch.ieee)
+    entity_id = find_entity_id(Platform.SWITCH, device_proxy, hass)
+
+    for available, state in (
+        (True, STATE_OFF),
+        (False, STATE_UNAVAILABLE),
+        (True, STATE_OFF),
+    ):
+        device_proxy.device.update_available(available)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == state
+
+
+async def test_disabled_entities(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    setup_zha: Callable[..., Coroutine[None]],
+    joined_switch: ZigbeeDevice,
+) -> None:
+    """Test disabled entities are also disabled in ZHA, so it doesn't poll them."""
+    unique_ids = {
+        # Disabled by ZHA by default
+        Platform.SENSOR: f"{joined_switch.ieee}-1-0-rssi",
+        # Disabled by the user below
+        Platform.SWITCH: f"{joined_switch.ieee}-1-6",
+    }
+
+    def zha_entities_enabled() -> list[bool]:
+        device = get_zha_gateway(hass).devices[joined_switch.ieee]
+        return [device.platform_entities[key].enabled for key in unique_ids.items()]
+
+    await setup_zha()
+    sensor_id, switch_id = (
+        entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        for platform, unique_id in unique_ids.items()
+    )
+    assert (
+        entity_registry.async_get(sensor_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+    assert zha_entities_enabled() == [False, True]
+
+    entity_registry.async_update_entity(
+        switch_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert zha_entities_enabled() == [False, False]
+
+    # The registry entries exist already, so nothing in the registry changes
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert zha_entities_enabled() == [False, False]

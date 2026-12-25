@@ -4,6 +4,7 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl import Cluster
@@ -19,7 +20,7 @@ from homeassistant.components.zha.helpers import (
     get_zha_gateway_proxy,
 )
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 
 from .common import find_entity_id, send_attributes_report
 from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
@@ -231,3 +232,32 @@ async def async_disable_user_code(
         )
         assert cluster.request.call_args[0][3] == 2  # user slot 3 => internal slot 2
         assert cluster.request.call_args[0][4] == closures.DoorLock.UserStatus.Disabled
+
+
+@pytest.mark.parametrize("restored", [LockState.LOCKED, LockState.UNLOCKED])
+async def test_lock_restore_state(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    restored: LockState,
+) -> None:
+    """Test a lock restores its last state."""
+    entity_id = "lock.fakemanufacturer_fakemodel"
+    mock_restore_cache(hass, [State(entity_id, restored)])
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+    zigpy_device = zigpy_device_mock(
+        {
+            1: {
+                SIG_EP_INPUT: [closures.DoorLock.cluster_id, general.Basic.cluster_id],
+                SIG_EP_OUTPUT: [],
+                SIG_EP_TYPE: zha.DeviceType.DOOR_LOCK,
+                SIG_EP_PROFILE: zha.PROFILE_ID,
+            }
+        },
+    )
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == restored

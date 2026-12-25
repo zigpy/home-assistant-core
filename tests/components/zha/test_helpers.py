@@ -11,6 +11,12 @@ from probatio import to_field_list
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from zha.application.const import ATTR_TYPE, ZHA_GW_MSG
+from zha.application.helpers import (
+    AlarmControlPanelOptions,
+    CoordinatorConfiguration,
+    DeviceOptions,
+    LightOptions,
+)
 from zha.zigbee.device import DeviceFirmwareInfoUpdatedEvent
 from zigpy.application import ControllerApplication
 import zigpy.device
@@ -22,6 +28,7 @@ from homeassistant.components.zha import const as zha_const
 from homeassistant.components.zha.helpers import (
     ZHA_GW_MSG_LOG_ENTRY,
     ZHA_GW_MSG_LOG_OUTPUT,
+    HAZHAData,
     ZHAGroupProxy,
     _group_id_from_device_identifier,
     cluster_command_schema_to_vol_schema,
@@ -1409,3 +1416,62 @@ async def test_entity_registry_update_for_device_without_proxy(
         entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
     )
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("device_path", "channel"),
+    [("/dev/ttyUSB0", None), ("socket://core-silabs-multiprotocol:9999", 15)],
+)
+def test_create_zha_config(
+    hass: HomeAssistant, device_path: str, channel: int | None
+) -> None:
+    """Test every option ends up in the matching ZHA library setting."""
+    config_entry = MockConfigEntry(
+        domain=zha_const.DOMAIN,
+        data={
+            "device": {"path": device_path, "baudrate": 57600, "flow_control": None},
+            "radio_type": "ezsp",
+        },
+        options={
+            "custom_configuration": {
+                "zha_options": {
+                    "default_light_transition": 2.5,
+                    "enhanced_light_transition": True,
+                    "light_transitioning_flag": False,
+                    "group_members_assume_state": False,
+                    "enable_identify_on_join": False,
+                    "consider_unavailable_mains": 111,
+                    "consider_unavailable_battery": 222,
+                    "enable_mains_startup_polling": False,
+                },
+                "zha_alarm_options": {
+                    "alarm_master_code": "4321",
+                    "alarm_failed_tries": 7,
+                    "alarm_arm_requires_code": True,
+                },
+            }
+        },
+    )
+    zha_data = create_zha_config(hass, HAZHAData(config_entry=config_entry))
+    config = zha_data.config
+
+    assert config.light_options == LightOptions(
+        default_light_transition=2.5,
+        enable_enhanced_light_transition=True,
+        enable_light_transitioning_flag=False,
+        group_members_assume_state=False,
+    )
+    assert config.device_options == DeviceOptions(
+        enable_identify_on_join=False,
+        consider_unavailable_mains=111,
+        consider_unavailable_battery=222,
+        enable_mains_startup_polling=False,
+    )
+    assert config.alarm_control_panel_options == AlarmControlPanelOptions(
+        master_code="4321", failed_tries=7, arm_requires_code=True
+    )
+    assert config.coordinator_configuration == CoordinatorConfiguration(
+        path=device_path, baudrate=57600, flow_control=None, radio_type="ezsp"
+    )
+    # Multiprotocol sticks to channel 15, as Thread shares the radio
+    assert zha_data.zigpy_config.get("network", {}).get("channel") == channel

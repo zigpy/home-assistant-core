@@ -8,6 +8,7 @@ import pytest
 from zha.application.const import RadioType
 import zigpy.backups
 import zigpy.state
+from zigpy.types import Channels
 
 from homeassistant.components.zha import api
 from homeassistant.components.zha.helpers import get_zha_gateway_proxy
@@ -135,4 +136,7 @@ async def test_change_channel_auto(
     with patch.object(api, "pick_optimal_channel", autospec=True, return_value=25):
         await api.async_change_channel(hass, "auto")
 
+    zigpy_app_controller.energy_scan.assert_awaited_once_with(
+        channels=Channels.ALL_CHANNELS, duration_exp=4, count=1
+    )
     assert zigpy_app_controller.move_network_to_channel.mock_calls == [call(25)]
