@@ -39,8 +39,6 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_FINAL_WRITE,
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
-    MAJOR_VERSION,
-    MINOR_VERSION,
     Platform,
 )
 from homeassistant.core import CoreState, HomeAssistant
@@ -119,29 +117,6 @@ async def test_migration_from_v1_wrong_baudrate(
     assert config_entry_v1.data[CONF_DEVICE][CONF_DEVICE_PATH] == DATA_PORT_PATH
     assert CONF_USB_PATH not in config_entry_v1.data
     assert config_entry_v1.version == 5
-
-
-@pytest.mark.skipif(
-    MAJOR_VERSION != 0 or (MAJOR_VERSION == 0 and MINOR_VERSION >= 112),
-    reason="Not applicaable for this version",
-)
-@pytest.mark.parametrize(
-    "zha_config",
-    [
-        {},
-        {CONF_USB_PATH: "str"},
-        {CONF_RADIO_TYPE: "ezsp"},
-        {CONF_RADIO_TYPE: "ezsp", CONF_USB_PATH: "str"},
-    ],
-)
-async def test_config_depreciation(hass: HomeAssistant, zha_config) -> None:
-    """Test config option depreciation."""
-
-    with patch(
-        "homeassistant.components.zha.async_setup", return_value=True
-    ) as setup_mock:
-        assert await async_setup_component(hass, DOMAIN, {DOMAIN: zha_config})
-        assert setup_mock.call_count == 1
 
 
 @pytest.mark.parametrize(

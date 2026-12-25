@@ -1,10 +1,11 @@
 """Test configuration for the ZHA component."""
 
 from collections.abc import Callable, Coroutine, Generator
+import inspect
 import itertools
 import time
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import warnings
 
 import pytest
@@ -119,19 +120,20 @@ class _FakeApp(ControllerApplication):
 
 def _wrap_mock_instance(obj: Any) -> MagicMock:
     """Auto-mock every attribute and method in an object."""
-    mock = create_autospec(obj, spec_set=True, instance=True)
+    mock = MagicMock(spec_set=obj)
 
     for attr_name in dir(obj):
         if attr_name.startswith("__") and attr_name != "__getitem__":
             continue
 
         real_attr = getattr(obj, attr_name)
-        mock_attr = getattr(mock, attr_name)
 
-        if callable(real_attr) and not hasattr(real_attr, "__aenter__"):
-            mock_attr.side_effect = real_attr
-        else:
+        if not callable(real_attr) or hasattr(real_attr, "__aenter__"):
             setattr(mock, attr_name, real_attr)
+        elif inspect.iscoroutinefunction(real_attr):
+            setattr(mock, attr_name, AsyncMock(side_effect=real_attr))
+        else:
+            setattr(mock, attr_name, MagicMock(side_effect=real_attr))
 
     return mock
 
@@ -261,22 +263,6 @@ def setup_zha(
         await hass.async_block_till_done()
 
     return _setup
-
-
-@pytest.fixture
-def cluster_handler():
-    """ClusterHandler mock factory fixture."""
-
-    def cluster_handler(name: str, cluster_id: int, endpoint_id: int = 1):
-        ch = MagicMock()
-        ch.name = name
-        ch.generic_id = f"cluster_handler_0x{cluster_id:04x}"
-        ch.id = f"{endpoint_id}:0x{cluster_id:04x}"
-        ch.async_configure = AsyncMock()
-        ch.async_initialize = AsyncMock()
-        return ch
-
-    return cluster_handler
 
 
 @pytest.fixture(autouse=True)

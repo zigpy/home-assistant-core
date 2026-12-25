@@ -90,11 +90,6 @@ def make_attribute(attrid, value, status=0):
     return attr
 
 
-def send_attribute_report(hass: HomeAssistant, cluster, attrid, value):
-    """Send a single attribute report."""
-    return send_attributes_report(hass, cluster, {attrid: value})
-
-
 async def send_attributes_report(
     hass: HomeAssistant, cluster: zigpy.zcl.Cluster, attributes: dict
 ):
@@ -159,15 +154,6 @@ def find_entity_ids(
     ]
 
 
-def async_find_group_entity_id(hass: HomeAssistant, domain, group):
-    """Find the group entity id under test."""
-    entity_id = f"{domain}.{group.name.lower().replace(' ', '_')}"
-
-    entity_ids = hass.states.async_entity_ids(domain)
-    assert entity_id in entity_ids
-    return entity_id
-
-
 def make_zcl_header(
     command_id: int, global_command: bool = True, tsn: int = 1
 ) -> zcl_f.ZCLHeader:
@@ -177,15 +163,6 @@ def make_zcl_header(
     else:
         frc = zcl_f.FrameControl(zcl_f.FrameType.CLUSTER_COMMAND)
     return zcl_f.ZCLHeader(frc, tsn=tsn, command_id=command_id)
-
-
-def reset_clusters(clusters):
-    """Reset mocks on cluster."""
-    for cluster in clusters:
-        cluster.bind.reset_mock()
-        cluster.configure_reporting.reset_mock()
-        cluster.configure_reporting_multiple.reset_mock()
-        cluster.write_attributes.reset_mock()
 
 
 async def async_shift_time(hass: HomeAssistant):
