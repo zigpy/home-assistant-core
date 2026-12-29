@@ -19,7 +19,9 @@ from zigpy.config import CONF_DEVICE, CONF_DEVICE_PATH, SCHEMA_DEVICE
 import zigpy.device
 from zigpy.exceptions import (
     CannotWriteNetworkSettings,
+    DeliveryError,
     DestructiveWriteNetworkSettings,
+    FormationFailure,
     NetworkNotFormed,
 )
 import zigpy.types
@@ -3658,3 +3660,112 @@ async def test_plug_in_old_radio_config_entry_removed(
     assert mock_temp_radio_mgr.async_reset_adapter.call_count == 1
     # Verify restore was called on new radio after old entry was removed
     assert mock_restore_backup.call_count == 1
+
+
+async def _start_migration(
+    hass: HomeAssistant, backup: zigpy.backups.NetworkBackup
+) -> tuple[MockConfigEntry, ConfigFlowResult]:
+    """Set up ZHA and start migrating it to a discovered adapter."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "ezsp",
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USB},
+        data=UsbServiceInfo(
+            device="/dev/ttyZIGBEE",
+            pid="AAAA",
+            vid="AAAA",
+            serial_number="1234",
+            description="zigbee radio",
+            manufacturer="test",
+        ),
+    )
+
+    with patch(
+        "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+        return_value=[backup],
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+
+    assert result["step_id"] == "choose_migration_strategy"
+
+    return entry, result
+
+
+@pytest.mark.parametrize(
+    ("method", "error", "expected"),
+    [
+        pytest.param(
+            "async_reset_adapter",
+            TimeoutError(),
+            {"step_id": "plug_in_old_radio"},
+            id="reset_timeout",
+        ),
+        pytest.param(
+            "async_reset_adapter",
+            DeliveryError("test error"),
+            {"step_id": "plug_in_old_radio"},
+            id="reset_library_error",
+        ),
+        pytest.param(
+            "restore_backup",
+            TimeoutError(),
+            {"step_id": "plug_in_new_radio"},
+            id="restore_timeout",
+        ),
+        pytest.param(
+            "restore_backup",
+            FormationFailure("test error"),
+            {
+                "reason": "cannot_restore_backup",
+                "description_placeholders": {"error": "test error"},
+            },
+            id="restore_library_error",
+        ),
+    ],
+)
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 0)
+@patch("homeassistant.components.zha.async_unload_entry", AsyncMock(return_value=None))
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+async def test_migration_radio_error(
+    hass: HomeAssistant,
+    backup,
+    method: str,
+    error: Exception,
+    expected: dict[str, Any],
+) -> None:
+    """Test an error of the radio library doesn't leave a migration in progress."""
+    _, result = await _start_migration(hass, backup)
+    flow_id = result["flow_id"]
+
+    with patch.object(ZhaRadioManager, method, DelayedAsyncMock(side_effect=error)):
+        await hass.config_entries.flow.async_configure(
+            flow_id,
+            user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED},
+        )
+
+        # Resetting the old adapter and restoring the backup each show progress
+        for _ in range(2):
+            await hass.async_block_till_done()
+            result = await hass.config_entries.flow.async_configure(flow_id)
+
+    assert {key: result.get(key) for key in expected} == expected

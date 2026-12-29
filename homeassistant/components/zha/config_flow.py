@@ -455,9 +455,10 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
 
         try:
             await self._reset_old_radio_task
-        except HomeAssistantError:
+        except Exception:
             _LOGGER.exception("Failed to reset old radio during migration")
-            # Old adapter not found or cannot connect, show prompt to plug back in
+            # Old adapter not found, cannot connect, or a radio command failed: show
+            # prompt to plug back in
             return self.async_show_progress_done(next_step_id="plug_in_old_radio")
         finally:
             self._reset_old_radio_task = None
@@ -708,14 +709,16 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
             return self.async_show_progress_done(
                 next_step_id="pre_confirm_ezsp_ieee_overwrite"
             )
-        except HomeAssistantError:
+        except HomeAssistantError, OSError:
             _LOGGER.exception("Failed to restore network backup to new radio")
-            # User unplugged the new adapter, allow retry
+            # User unplugged the new adapter or it stopped responding, allow retry
             return self.async_show_progress_done(next_step_id="pre_plug_in_new_radio")
-        except CannotWriteNetworkSettings as exc:
+        except Exception as exc:
+            if not isinstance(exc, CannotWriteNetworkSettings):
+                _LOGGER.exception("Failed to restore network backup to new radio")
             self._progress_error = AbortFlow(
                 reason="cannot_restore_backup",
-                description_placeholders={"error": str(exc)},
+                description_placeholders={"error": str(exc) or repr(exc)},
             )
             return self.async_show_progress_done(next_step_id="progress_failed")
         finally:
