@@ -3658,3 +3658,121 @@ async def test_plug_in_old_radio_config_entry_removed(
     assert mock_temp_radio_mgr.async_reset_adapter.call_count == 1
     # Verify restore was called on new radio after old entry was removed
     assert mock_restore_backup.call_count == 1
+
+
+async def _start_migration(
+    hass: HomeAssistant, backup: zigpy.backups.NetworkBackup
+) -> tuple[MockConfigEntry, ConfigFlowResult]:
+    """Set up ZHA and start migrating it to a discovered adapter."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "ezsp",
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USB},
+        data=UsbServiceInfo(
+            device="/dev/ttyZIGBEE",
+            pid="AAAA",
+            vid="AAAA",
+            serial_number="1234",
+            description="zigbee radio",
+            manufacturer="test",
+        ),
+    )
+
+    with patch(
+        "homeassistant.components.zha.radio_manager.ZhaRadioManager._async_read_backups_from_database",
+        return_value=[backup],
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+
+    assert result["step_id"] == "choose_migration_strategy"
+
+    return entry, result
+
+
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 0)
+@patch("homeassistant.components.zha.async_unload_entry", AsyncMock(return_value=None))
+async def test_failed_migration_sets_up_zha_again(hass: HomeAssistant, backup) -> None:
+    """Test a migration that cannot write the new adapter sets up ZHA again."""
+    with patch(
+        "homeassistant.components.zha.async_setup_entry", return_value=None
+    ) as mock_setup_entry:
+        entry, result = await _start_migration(hass, backup)
+        mock_setup_entry.reset_mock()
+
+        with patch(
+            "homeassistant.components.zha.radio_manager.ZhaRadioManager.restore_backup",
+            new_callable=DelayedAsyncMock,
+            side_effect=CannotWriteNetworkSettings("test error"),
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED},
+            )
+            result = await consume_progress_flow(
+                hass,
+                flow_id=result["flow_id"],
+                valid_step_ids=("maybe_reset_old_radio", "restore_backup"),
+            )
+
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "cannot_restore_backup"
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_setup_entry.assert_called_once_with(hass, entry)
+    assert entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == "/dev/ttyUSB0"
+
+
+@patch(f"zigpy_znp.{PROBE_FUNCTION_PATH}", AsyncMock(return_value=True))
+@patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 0)
+async def test_migration_closed_while_unloading_sets_up_zha_again(
+    hass: HomeAssistant, backup
+) -> None:
+    """Test closing a migration while ZHA is still unloading sets up ZHA again."""
+    finish_unload = asyncio.Event()
+
+    async def unload_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        await finish_unload.wait()
+
+    with (
+        patch(
+            "homeassistant.components.zha.async_setup_entry", return_value=None
+        ) as mock_setup_entry,
+        patch("homeassistant.components.zha.async_unload_entry", unload_entry),
+    ):
+        entry, result = await _start_migration(hass, backup)
+        mock_setup_entry.reset_mock()
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={"next_step_id": config_flow.MIGRATION_STRATEGY_RECOMMENDED},
+        )
+        assert result["step_id"] == "maybe_reset_old_radio"
+        assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
+        hass.config_entries.flow.async_abort(result["flow_id"])
+        await asyncio.sleep(0)
+        finish_unload.set()
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    mock_setup_entry.assert_called_once_with(hass, entry)

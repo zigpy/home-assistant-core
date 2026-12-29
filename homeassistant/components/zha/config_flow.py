@@ -152,6 +152,9 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         self._reset_old_radio_task: asyncio.Task[None] | None = None
         self._form_network_task: asyncio.Task[None] | None = None
 
+        # Set once a migration unloads ZHA, until the new settings are saved
+        self._unloaded_entry_id: str | None = None
+
         # Progress flow steps cannot abort so we need to store the abort reason and then
         # re-raise it in a dedicated step
         self._progress_error: AbortFlow | None = None
@@ -409,9 +412,17 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
     async def _async_reset_old_radio(self, config_entry: ConfigEntry) -> None:
         """Do the work of resetting the old radio."""
 
-        # Unload ZHA before connecting to the old adapter
+        # Unload ZHA before connecting to the old adapter. Removing the flow cancels this
+        # task, but an interrupted unload would leave the entry in a state that only a
+        # restart recovers from.
+        self._unloaded_entry_id = config_entry.entry_id
         with suppress(OperationNotAllowed):
-            await self.hass.config_entries.async_unload(config_entry.entry_id)
+            await asyncio.shield(
+                self.hass.async_create_task(
+                    self.hass.config_entries.async_unload(config_entry.entry_id),
+                    "Unload ZHA for migration",
+                )
+            )
 
         # Create a radio manager to connect to the old stick to reset it
         temp_radio_mgr = ZhaRadioManager()
@@ -1045,6 +1056,7 @@ class ZhaConfigFlowHandler(BaseZhaFlow, ConfigFlow, domain=DOMAIN):
         data = self._get_config_entry_data()
 
         if len(zha_config_entries) == 1:
+            self._unloaded_entry_id = None
             return self.async_update_reload_and_abort(
                 entry=zha_config_entries[0],
                 data=data,
@@ -1067,6 +1079,21 @@ class ZhaConfigFlowHandler(BaseZhaFlow, ConfigFlow, domain=DOMAIN):
             reason="single_instance_allowed",
             translation_domain=HOMEASSISTANT_DOMAIN,
         )
+
+    @callback
+    @override
+    def async_remove(self) -> None:
+        """Set ZHA up again if a migration unloaded it but did not finish."""
+        if self._unloaded_entry_id is None:
+            return
+
+        entry = self.hass.config_entries.async_get_entry(self._unloaded_entry_id)
+        # The reload waits for an unload that is still in progress
+        if entry is not None and entry.state in (
+            ConfigEntryState.NOT_LOADED,
+            ConfigEntryState.UNLOAD_IN_PROGRESS,
+        ):
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
