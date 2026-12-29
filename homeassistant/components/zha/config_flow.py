@@ -285,9 +285,14 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
                 }
             )
 
-            if await self._radio_mgr.radio_type.controller.probe(
+            if probe_result := await self._radio_mgr.radio_type.controller.probe(
                 self._radio_mgr.device_settings
             ):
+                # Radio library probing can succeed with other settings than the
+                # entered ones and return them
+                if isinstance(probe_result, dict):
+                    self._radio_mgr.device_settings = probe_result
+
                 return await self.async_step_verify_radio()
 
             errors["base"] = "cannot_connect"

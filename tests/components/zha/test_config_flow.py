@@ -3658,3 +3658,44 @@ async def test_plug_in_old_radio_config_entry_removed(
     assert mock_temp_radio_mgr.async_reset_adapter.call_count == 1
     # Verify restore was called on new radio after old entry was removed
     assert mock_restore_backup.call_count == 1
+
+
+@patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
+@patch("homeassistant.components.zha.radio_manager.CONNECT_DELAY_S", 0)
+async def test_user_port_config_uses_probed_settings(hass: HomeAssistant) -> None:
+    """Test the settings the adapter responded to are stored, not the entered ones."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={CONF_SOURCE: "manual_pick_radio_type"},
+        data={CONF_RADIO_TYPE: RadioType.ezsp.description},
+    )
+
+    # The adapter only responds at 460800 baud, which bellows tries as well
+    with patch(
+        f"bellows.{PROBE_FUNCTION_PATH}",
+        side_effect=lambda config: {**config, CONF_BAUDRATE: 460800},
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={
+                CONF_DEVICE_PATH: "/dev/ttyUSB33",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: "hardware",
+            },
+        )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={"next_step_id": config_flow.SETUP_STRATEGY_RECOMMENDED},
+    )
+    result = await consume_progress_flow(
+        hass, flow_id=result["flow_id"], valid_step_ids=("form_new_network",)
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "epid=aa:bb:cc:dd:ee:00:00:00"
+    assert result["data"][CONF_DEVICE] == {
+        CONF_DEVICE_PATH: "/dev/ttyUSB33",
+        CONF_BAUDRATE: 460800,
+        CONF_FLOW_CONTROL: "hardware",
+    }
