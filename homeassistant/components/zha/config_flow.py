@@ -44,6 +44,7 @@ from homeassistant.helpers.service_info.usb import UsbServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.util import dt as dt_util
 
+from .backup import COORDINATOR_BACKUP_TIMEOUT
 from .const import (
     CONF_BAUDRATE,
     CONF_FLOW_CONTROL,
@@ -406,8 +407,42 @@ class BaseZhaFlow(ConfigEntryBaseFlow):
         self._radio_mgr.chosen_backup = self._radio_mgr.backups[0]
         return await self.async_step_maybe_reset_old_radio()
 
+    async def _async_update_chosen_backup(self) -> None:
+        """Replace the chosen backup with the current state of a running network.
+
+        A stored backup can be a day old. The network frame counter may have advanced
+        by more than restoring a backup adds to it since then, and devices ignore
+        frames of an adapter whose counter went back.
+        """
+        try:
+            zha_gateway = get_zha_gateway(self.hass)
+        except ValueError:
+            # ZHA is not running, only the stored backups are available
+            return
+
+        try:
+            async with asyncio.timeout(COORDINATOR_BACKUP_TIMEOUT):
+                backup = await zha_gateway.application_controller.backups.create_backup(
+                    load_devices=True
+                )
+        except Exception:
+            # A failing adapter may be the reason for the migration. The gateway also
+            # has no controller anymore if setting up ZHA failed after starting it.
+            _LOGGER.warning(
+                "Failed to back up the current network, restoring the chosen backup",
+                exc_info=True,
+            )
+            return
+
+        # The user can also choose a backup of another network
+        assert self._radio_mgr.chosen_backup is not None
+        if backup.supersedes(self._radio_mgr.chosen_backup):
+            self._radio_mgr.chosen_backup = backup
+
     async def _async_reset_old_radio(self, config_entry: ConfigEntry) -> None:
         """Do the work of resetting the old radio."""
+
+        await self._async_update_chosen_backup()
 
         # Unload ZHA before connecting to the old adapter
         with suppress(OperationNotAllowed):
