@@ -21,7 +21,7 @@ from homeassistant.components.zha.helpers import (
 )
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .common import find_entity_id
 from .conftest import SIG_EP_INPUT, SIG_EP_OUTPUT, SIG_EP_PROFILE, SIG_EP_TYPE
@@ -368,3 +368,63 @@ async def test_reinterview_quirk_class_swap_rebinds_proxy(
 
     # And the switch entity was re-materialized on the new object.
     assert hass.states.get(switch_id).state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("new_version", "expected_version"),
+    [(0x00000010, "0x00000010"), (None, "0x00000001")],
+    ids=["known", "unknown"],
+)
+@pytest.mark.parametrize("model", ["Model_A", "Model_B"], ids=["rebuild", "swap"])
+async def test_reinterview_updates_firmware_version(
+    hass: HomeAssistant,
+    setup_zha: Callable[..., Coroutine[None]],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
+    device_registry: dr.DeviceRegistry,
+    model: str,
+    new_version: int | None,
+    expected_version: str,
+) -> None:
+    """A firmware version read by a re-interview reaches the device registry."""
+    await setup_zha()
+    gateway = get_zha_gateway(hass)
+
+    def create_device(model: str, version: int | None) -> ZigbeeDevice:
+        device = zigpy_device_mock(
+            {
+                1: {
+                    SIG_EP_INPUT: [general.Basic.cluster_id, general.OnOff.cluster_id],
+                    SIG_EP_OUTPUT: [general.Ota.cluster_id],
+                    SIG_EP_TYPE: zha.DeviceType.ON_OFF_SWITCH,
+                    SIG_EP_PROFILE: zha.PROFILE_ID,
+                }
+            },
+            ieee="01:2d:6f:00:0a:90:69:e8",
+            manufacturer="Fake",
+            model=model,
+        )
+        if version is not None:
+            device.endpoints[1].out_clusters[general.Ota.cluster_id].update_attribute(
+                general.Ota.AttributeDefs.current_file_version.id, version
+            )
+        return device
+
+    zigpy_device = create_device("Model_A", 0x00000001)
+    gateway.get_or_create_device(zigpy_device)
+    await gateway.async_device_initialized(zigpy_device)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    proxy = get_zha_gateway_proxy(hass).get_device_proxy(zigpy_device.ieee)
+    assert proxy is not None
+    original_device = proxy.device
+    assert device_registry.async_get(proxy.device_id).sw_version == "0x00000001"
+
+    with DEVICE_REGISTRY.preserve_state():
+        # The quirk makes the re-interview replace the device object
+        QuirkBuilder("Fake", "Model_B").add_to_registry()
+
+        gateway.device_reinterviewed(create_device(model, new_version))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (proxy.device is not original_device) is (model == "Model_B")
+    assert device_registry.async_get(proxy.device_id).sw_version == expected_version

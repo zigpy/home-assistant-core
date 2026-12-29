@@ -939,6 +939,13 @@ class ZHAGatewayProxy(EventBase):
         if swapped_device:
             zha_device_proxy.async_rebind_device(zha_device)
 
+        # A re-interview reads the firmware version again, but there is no event for a
+        # version that changed with it. An unknown version keeps the last known one.
+        if zha_device.firmware_version is not None:
+            dr.async_get(self.hass).async_update_device(
+                zha_device_proxy.device_id, sw_version=zha_device.firmware_version
+            )
+
         device_info = zha_device_proxy.zha_device_info
         device_info[DEVICE_PAIRING_STATUS] = event.device_info.pairing_status.name
         if event.new_join or swapped_device:
